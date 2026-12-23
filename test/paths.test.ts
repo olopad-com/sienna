@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { bench } from './help.ts';
-import { folderName, memoryRoot, replaceFolder, shortScratchpadName } from '../src/core/paths.ts';
+import { folderName, isInside, memoryRoot, replaceFolder, shortScratchpadName } from '../src/core/paths.ts';
 
 test('folder names match what Claude Code 2.1.355 created', () => {
   assert.equal(folderName('/home/anna/www/photos.example.it'), '-home-anna-www-photos-example-it');
@@ -28,6 +28,10 @@ test('a folder is only replaced where it is really that folder', () => {
   const { text, count } = replaceFolder('/code/app/x, /code/app-api, /code/app.bak, /old/code/app and /code/app.', '/code/app', '/new');
   assert.equal(text, '/new/x, /code/app-api, /code/app.bak, /old/code/app and /new.');
   assert.equal(count, 2);
+});
+
+test('only two dots alone lead out of a folder', () => {
+  for (const [child, inside] of [['..draft', true], ['...', true], ['..more/x', true], ['a/../b', true], ['..', false], ['../c', false], ['a/../../c', false]] as const) assert.equal(isInside(path.join('/a', 'b') + path.sep + child, path.join('/a', 'b')), inside, child);
 });
 
 test('memory belongs to the repository, also from a sub-folder or a worktree', async (t) => {

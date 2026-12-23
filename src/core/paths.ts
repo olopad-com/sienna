@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isSecret } from '../shared/secrets.ts';
 
 export interface Locations {
   /** `~/.claude`, or `CLAUDE_CONFIG_DIR`. */
@@ -88,7 +89,19 @@ function findTempRoots(env: NodeJS.ProcessEnv): string[] {
 /** True when `child` is `parent` or sits inside it. */
 export function isInside(child: string, parent: string): boolean {
   const relative = path.relative(parent, child);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/** The real path of a file inside one of these folders, or null for anything else. */
+export function allowed(file: string, roots: string[]): string | null {
+  // On Windows such a path names another computer, and only asking whether it is there would sign in to that one.
+  if (/^[\\/]{2}/.test(file) && !roots.some((root) => isInside(file, root))) return null;
+  try {
+    const real = fs.realpathSync(file);
+    return !isSecret(real) && roots.some((root) => fs.existsSync(root) && isInside(real, fs.realpathSync(root))) ? real : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

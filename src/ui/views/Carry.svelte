@@ -8,7 +8,9 @@
   import type { CarryMode, CarryPlan, Outcome } from '../../core/types.ts';
   import { count } from '../../shared/format.ts';
   import { host, service } from '../api.svelte.ts';
-  import Bar from '../parts/Bar.svelte';
+  import FolderOutput from '@lucide/svelte/icons/folder-output';
+  import FolderSync from '@lucide/svelte/icons/folder-sync';
+  import Head from '../parts/Head.svelte';
   import Check from '../parts/Check.svelte';
   import Choice from '../parts/Choice.svelte';
   import PathChange from '../parts/PathChange.svelte';
@@ -47,7 +49,7 @@
     return list;
   });
   const request = $derived(to === null ? null : { projectId, to, mode, conversations, scratchpads, settings, updatePaths });
-  const blocked = $derived(plan?.problems.some((one) => one.level === 'stop') ?? true);
+  const stop = $derived(plan?.problems.find((one) => one.level === 'stop'));
   const target = $derived(to === null ? '' : baseName(to));
   const MODES: { value: CarryMode; label: string; detail: string }[] = [
     { value: 'move', label: 'Move', detail: 'The folder was renamed or moved. Everything follows it.' },
@@ -76,7 +78,7 @@
       outcome = result;
       await tick();
       article?.scrollTo({ top: 0 });
-      title?.focus({ preventScroll: true });
+      title?.focus();
       await store.refresh();
       if (store.projectId && !store.project(store.projectId)) store.projectId = null;
       await store.look();
@@ -87,9 +89,8 @@
 </script>
 
 {#if project}
-  <Bar projectId={outcome ? undefined : projectId} />
+  <Head large bind:heading={title} kind={{ tone: outcome ? 'folder' : lost ? 'lost' : 'folder', icon: lost ? FolderSync : FolderOutput }} title={outcome ? outcome.title : lost ? `Reconnect ${name}` : `Carry ${name} to another folder`} {...outcome ? {} : { projectId }} />
   <article class={{ finished: outcome }} bind:this={article}>
-    <h1 tabindex="-1" bind:this={title}>{outcome ? outcome.title : lost ? `Reconnect ${name}` : `Carry ${name} to another folder`}</h1>
     <p class="soft lead">{outcome ? 'Start Claude in the new folder and it knows what it knew.' : 'Claude files what it learns under the folder’s path. This puts it under a new one.'}</p>
 
     <PathChange from={project.folder ?? project.id} {to} {load} {lost} done={outcome !== null} stays={mode === 'share'}>
@@ -144,17 +145,18 @@
       {#if next}<button class="button primary" onclick={() => { store.trail = []; store.open({ at: 'project', projectId: next }); }}>Open {store.name(next)}</button>{/if}
       {#if activityId}<button class="button on-raised" onclick={async () => (await store.undo(activityId, what)) && store.back()}>Undo</button>{/if}
     {:else}
-      <button class="button primary" disabled={!to || blocked || working} onclick={() => void go()}>{to ? `${VERBS[mode]} ${target}` : 'Choose a folder first'}</button>
+      <button class="button primary" disabled={!to || !plan || stop !== undefined || working} onclick={() => void go()}>{to ? `${VERBS[mode]} ${target}` : 'Choose a folder first'}</button>
       <button class="button quiet" onclick={() => store.back()}>Cancel</button>
-      <span class="muted small">You can undo this later under Changes.</span>
+      {#if stop}<p class="problem stop"><Warn size={18} /><span class="path">{store.short(stop.text, undefined)}</span></p>
+      {:else}<span class="muted small">You can undo this later under Changes.</span>{/if}
     {/if}
   </footer>
 {/if}
 
 <style>
-  article { flex: 1; overflow-y: auto; padding: 12px 40px 28px 34px; }
-  .lead { margin: 8px 0 20px; max-width: 62ch; }
-  .why { align-self: center; padding-left: 6px; }
+  article { flex: 1; overflow-y: auto; padding: 24px 40px 28px 86px; }
+  .lead { margin: 0 0 20px; max-width: 62ch; }
+  .why { align-self: center; }
   h2 { margin: 22px 0 8px; }
   .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 2px; margin: 8px -14px 0; }
   .lines { list-style: none; padding: 0; display: grid; gap: 4px; }
@@ -167,7 +169,10 @@
   .problem { display: flex; gap: 10px; max-width: 72ch; padding: 6px 0; color: var(--soft); }
   .problem :global(svg) { margin-top: 2px; }
   .stop { color: var(--warn); }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 34px 20px; background: var(--surface); }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 40px 20px 86px; }
   footer .small { margin-left: 6px; }
+  /* Why the button is off, beside it. */
+  footer .problem { flex: 1 1 400px; min-width: 0; }
+  @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
   @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
 </style>

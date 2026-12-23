@@ -1,15 +1,26 @@
-import type { BackupScope, Item, ItemKind, Library, Outcome, Progress, Project, SearchResult } from '../core/types.ts';
+import type { BackupScope, FileRef, Item, ItemKind, Library, Outcome, Place, Progress, Project, ScratchFile, SearchResult } from '../core/types.ts';
 import type { AppInfo } from '../shared/api.ts';
+import { sortOf, type FileSort } from '../shared/sorts.ts';
 import { host, on, service } from './api.svelte.ts';
 import { labels, tidy } from './words.ts';
 
 export type Kind = 'all' | ItemKind;
+/** The three ways to look at files: folder by folder, as pictures, or all of them with the newest first. */
+export type FileShow = 'folders' | 'gallery' | 'latest';
+export interface Browsing {
+  at: 'files';
+  place: Place;
+  show: FileShow;
+  /** In `latest`, one sort of file only. */
+  only: FileSort | null;
+}
 export type View =
   | { at: 'start' }
   | { at: 'project'; projectId: string }
   | { at: 'note'; projectId: string; file: string }
   | { at: 'conversation'; projectId: string; sessionId: string; message: number | null }
-  | { at: 'file'; projectId: string; sessionId: string; file: string }
+  | ({ at: 'file' } & FileRef)
+  | Browsing
   | { at: 'carry'; projectId: string }
   | { at: 'backup'; scope: BackupScope }
   | { at: 'restore'; file: string }
@@ -38,8 +49,28 @@ export const viewOf = (item: Item, message: number | null = null): View =>
     ? { at: 'note', projectId: item.projectId, file: item.file }
     : item.kind === 'conversation'
       ? { at: 'conversation', projectId: item.projectId, sessionId: item.sessionId, message }
-      : { at: 'file', projectId: item.projectId, sessionId: item.sessionId, file: item.file };
+      : { at: 'file', ...refOf(item) };
 
+export const refOf = ({ projectId, sessionId, area, file, path }: FileRef): FileRef => ({ projectId, sessionId, area, file, path });
+export const TOP: Place = { projectId: null, sessionId: null, area: 'scratchpad', folder: '' };
+/** The folder a file is in. */
+export const placeOf = ({ projectId, sessionId, area, file }: FileRef): Place => ({ projectId, sessionId, area, folder: file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '' });
+
+const isBelow = (one: FileRef, { projectId, sessionId, area, folder }: Place): boolean =>
+  (projectId === null || one.projectId === projectId) && (sessionId === null || one.sessionId === sessionId) && ((area === 'scratchpad' && !folder) || (one.area === area && (!folder || one.file.startsWith(`${folder}/`))));
+
+/** Where Back leads: the page, and the list that stood beside it. */
+interface Step {
+  view: View;
+  listing?: boolean;
+  kind: Kind;
+  noteType: string | null;
+  projectId: string | null;
+  browsing: Browsing;
+}
+
+/** The project and the conversation a page is about, if any. */
+const whereOf = (view: View): { projectId?: string | null; sessionId?: string | null } => (view.at === 'files' ? view.place : 'projectId' in view ? view : {});
 const sameView = (a: View, b: View): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 class Store {
@@ -48,11 +79,19 @@ class Store {
   broken = $state('');
   query = $state('');
   kind = $state<Kind>('all');
+  /** Among notes, one type only. */
+  noteType = $state<string | null>(null);
+  /** Where the file browser is, also while one of its files is open beside it. */
+  browsing = $state.raw<Browsing>({ at: 'files', place: TOP, show: 'folders', only: null });
+  /** Pictures, videos and sounds over the whole window, and which of them. */
+  viewer = $state.raw<{ files: ScratchFile[]; at: number; /** Of their conversations, when the lists of this moment may not have them. */ titles?: Record<string, string> | undefined } | null>(null);
   projectId = $state<string | null>(null);
   lists = $state.raw<Lists | null>(null);
   results = $state.raw<SearchResult | null>(null);
   view = $state.raw<View>({ at: 'start' });
-  trail = $state.raw<View[]>([]);
+  /** In a window with room for one of them only: the list, and not the page. */
+  listing = $state(false);
+  trail = $state.raw<Step[]>([]);
   toasts = $state<Toast[]>([]);
   question = $state.raw<Question | null>(null);
   progress = $state.raw<Progress | null>(null);
@@ -62,10 +101,14 @@ class Store {
   round = $state(0);
   #asked = 0;
   #toast = 0;
+  /** What was listed before a search began. */
+  #before: Pick<Step, 'kind' | 'noteType'> | null = null;
 
   projects = $derived(this.library?.projects ?? []);
   names = $derived(labels(this.projects));
   searching = $derived(this.query.trim() !== '');
+  /** The file browser stands where the list is otherwise; over the whole width while none of its files is open. */
+  inFiles = $derived(this.kind === 'file' && !this.searching);
   quiet = $derived(new Set(this.info?.preferences.quiet));
   /** Projects to help with. A folder inside a lost one comes back together with it. */
   lost = $derived.by(() => {
@@ -77,7 +120,14 @@ class Store {
     on('progress', (value) => (this.progress = value));
     on('indexed', (value) => {
       this.indexed = value;
-      if (value.done === value.total && this.searching) void this.look();
+      if (value.done < value.total) return;
+      // How much was said is known now, and what each command was for.
+      this.round++;
+      void this.attempt(() => this.look());
+    });
+    // Any other Escape reaches the viewer by itself.
+    on('escape', () => {
+      if (document.activeElement instanceof HTMLIFrameElement) this.viewer = null;
     });
     this.info = await host.info();
     this.library = await service.scan();
@@ -116,6 +166,8 @@ class Store {
   /** Fills the list for the current question and project. */
   async look(): Promise<void> {
     const mine = ++this.#asked;
+    if (this.searching) this.#before ??= { kind: this.kind, noteType: this.noteType };
+    else if (this.#before) this.#searched(this.#before);
     const { query, projectId } = this;
     if (query.trim()) {
       const results = await service.search(query, projectId ?? undefined);
@@ -151,29 +203,108 @@ class Store {
     return this.library ? inside.replaceAll(`${this.library.homeDir}/`, '~/') : inside;
   }
 
-  open(view: View): void {
+  /** `walking`: from one to the next with the arrow keys, which is no step for Back. */
+  open(view: View, walking = false): void {
+    const { listing } = this;
+    this.listing = false;
     if (sameView(view, this.view)) return;
-    this.trail = [...this.trail, this.view].slice(-40);
-    this.view = view;
+    if (!walking) this.trail = [...this.trail, { ...this.#here(), listing }].slice(-60);
+    this.#enter(view);
+  }
+  /** Goes on in the file browser, from where it is. */
+  browse(change: Partial<Browsing> = {}): void {
+    const next: Browsing = { ...this.browsing, ...change };
+    // Another way to look at the same place is not a step: Back leads to where you were before.
+    if (this.view.at === 'files' && JSON.stringify(next.place) === JSON.stringify(this.view.place)) this.#enter(next);
+    else this.open(next);
   }
   back(): void {
     const last = this.trail.at(-1);
     this.trail = this.trail.slice(0, -1);
-    if (last && last.at !== 'start') this.view = last;
-    else if (this.projects[0]) this.view = { at: 'project', projectId: this.projects[0].id };
-    else this.view = { at: 'start' };
+    this.listing = last?.listing ?? false;
+    if (!last || last.view.at === 'start') return this.#enter(this.projects[0] ? { at: 'project', projectId: this.projects[0].id } : { at: 'start' });
+    if (!this.searching) {
+      [this.kind, this.noteType] = [last.kind, last.noteType];
+      this.#scope(last.projectId);
+    }
+    this.browsing = last.browsing;
+    this.#enter(last.view);
   }
+  #here(): Step {
+    return { view: this.view, kind: this.kind, noteType: this.noteType, projectId: this.projectId, browsing: this.browsing };
+  }
+  /** Shows a page, and keeps the list beside it in step. */
+  #enter(view: View): void {
+    this.view = view;
+    this.viewer = null;
+    if (view.at === 'files') {
+      this.browsing = view;
+      if (this.searching) return;
+      [this.kind, this.noteType] = ['file', null];
+      this.#scope(view.place.projectId);
+    } else if (this.inFiles && view.at !== 'file') this.kind = view.at === 'conversation' || view.at === 'note' ? view.at : 'all';
+    else if (this.inFiles && view.at === 'file' && this.browsing.show === 'folders') {
+      // The folder beside it is the one it is in, and the menu says so.
+      this.browsing = { ...this.browsing, place: placeOf(view) };
+      this.#scope(view.projectId);
+    }
+  }
+  #scope(projectId: string | null): void {
+    if (projectId === this.projectId) return;
+    this.projectId = projectId;
+    void this.attempt(() => this.look());
+  }
+  /** After a search, the list is what it was before. */
+  #searched({ kind, noteType }: Pick<Step, 'kind' | 'noteType'>): void {
+    this.#before = null;
+    [this.kind, this.noteType] = [kind, noteType];
+    const { view, browsing: { place, show, only } } = this;
+    if (view.at === 'files') this.#enter({ ...view });
+    else if (kind === 'file' && view.at !== 'file') this.#enter(view);
+    else if (kind === 'file' && view.at === 'file') {
+      // Found somewhere else than the list is of, or of another sort: the list goes where the file is.
+      const found = this.results?.files.find(({ item }) => this.isOpen(item))?.item as ScratchFile | undefined;
+      const listed = !found || (show === 'gallery' ? /^(image|video|audio|pdf)$/.test(found.look) : !only || sortOf(found) === only);
+      if (place.projectId !== this.projectId || !isBelow(view, place) || !listed) this.browsing = { ...this.browsing, show: 'folders', only: null };
+      this.#enter(view);
+    }
+  }
+
+  /** What the list shows. Files have a browser of their own. */
+  choose(kind: Kind, noteType: string | null = null): void {
+    if (this.searching || kind !== 'file') {
+      const leaving = !this.searching && this.view.at === 'files';
+      this.listing = true;
+      if (leaving) this.trail = [...this.trail, this.#here()];
+      [this.kind, this.noteType] = [kind, noteType];
+      if (leaving) this.view = this.#lastPage();
+      return;
+    }
+    const { view, projectId } = this;
+    if (view.at === 'files') return this.browse({ show: 'folders', only: null });
+    // From a file, the browser opens where that file is.
+    this.open({ ...this.browsing, show: 'folders', only: null, place: view.at === 'file' ? placeOf(view) : this.browsing.place.projectId === projectId ? this.browsing.place : { ...TOP, projectId } });
+  }
+  #lastPage(): View {
+    const last = this.trail.findLast(({ view }) => view.at !== 'files' && view.at !== 'start' && (this.projectId === null || !('projectId' in view) || view.projectId === this.projectId));
+    const projectId = this.projectId ?? this.projects[0]?.id;
+    return last?.view ?? (projectId ? { at: 'project', projectId } : { at: 'start' });
+  }
+
   isOpen(item: Item): boolean {
     const { view } = this;
     if (view.at === 'note') return item.kind === 'note' && item.projectId === view.projectId && item.file === view.file;
     if (view.at === 'conversation') return item.kind === 'conversation' && item.sessionId === view.sessionId && item.projectId === view.projectId;
-    return view.at === 'file' && item.kind === 'file' && item.sessionId === view.sessionId && item.file === view.file;
+    return view.at === 'file' && item.kind === 'file' && item.sessionId === view.sessionId && item.projectId === view.projectId && item.area === view.area && item.file === view.file && (!view.path || item.path === view.path);
   }
   within(projectId: string | null): void {
+    if (this.inFiles) return this.browse({ place: { ...TOP, projectId } });
+    // First, so that Back knows the list as it was.
+    if (projectId !== null && !this.searching) this.open({ at: 'project', projectId });
+    else this.listing = true;
     this.projectId = projectId;
     this.lists = null;
-    if (projectId !== null && !this.searching) this.open({ at: 'project', projectId });
-    void this.look();
+    void this.attempt(() => this.look());
   }
 
   say(toast: Omit<Toast, 'id'>): void {
@@ -217,18 +348,27 @@ class Store {
   /** After a change, whatever was open may be gone. */
   settle(): void {
     const { view } = this;
-    if (this.projectId !== null && !this.project(this.projectId)) this.within(null);
-    this.trail = this.trail.filter((one) => !('projectId' in one) || this.project(one.projectId));
-    if ('projectId' in view && !this.project(view.projectId)) this.back();
+    const there = (one: View): boolean => {
+      const { projectId = null } = whereOf(one);
+      return projectId === null || this.project(projectId) !== undefined;
+    };
+    const kept = (one: Browsing): Browsing => (there(one) ? one : { ...one, place: TOP });
+    this.browsing = kept(this.browsing);
+    if (this.projectId !== null && !this.project(this.projectId)) this.#scope(null);
+    this.trail = this.trail.filter((one) => there(one.view)).map((one) => ({ ...one, browsing: kept(one.browsing), projectId: one.projectId === null || this.project(one.projectId) ? one.projectId : null }));
+    if (!there(view)) this.back();
   }
 
   async remove(projectId: string, item: Parameters<typeof service.remove>[1]): Promise<void> {
     const outcome = await service.remove(projectId, item);
-    if (item === 'project') {
-      if (this.projectId === projectId) this.projectId = null;
-      this.trail = [];
-      this.view = { at: 'start' };
-    }
+    // What was removed is not a place to go back to.
+    const gone = (view: View): boolean => {
+      const where = whereOf(view);
+      return where.projectId === projectId && (item === 'project' || ('session' in item ? where.sessionId === item.session : view.at === 'note' && view.file === item.note));
+    };
+    const kept = (one: Browsing): Browsing => (gone(one) ? { ...one, place: { ...TOP, projectId } } : one);
+    this.browsing = kept(this.browsing);
+    this.trail = this.trail.filter((one) => !gone(one.view)).map((one) => ({ ...one, browsing: kept(one.browsing) }));
     await this.refresh();
     this.back();
     this.settle();

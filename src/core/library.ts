@@ -5,15 +5,17 @@ import path from 'node:path';
 import { readConfig } from './config-file.ts';
 import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.ts';
 import { pickFolder, suggestFolders } from './find-folder.ts';
-import { findLocations, folderName, isInside, memoryRoot, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
-import { emptyIndex, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
-import type { Conversation, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
+import { allowed, findLocations, folderName, isInside, memoryRoot, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
+import { asksIn, emptyIndex, MARK, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
+import type { Area, Ask, Conversation, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
 
 interface StoredTranscript {
   file: string;
   bytes: number;
   modified: number;
   index: TranscriptIndex;
+  /** Size and date at the last attempt to read it, also when that failed or its last line was unfinished. */
+  tried: string;
   /** Set while the first pass is still to come. */
   read: Promise<TranscriptIndex> | null;
 }
@@ -26,6 +28,7 @@ interface Measured {
 
 const TMPFS = 0x01021994;
 const MEASURE_AGAIN_AFTER = 20_000;
+const LOOK_BESIDE_AFTER = 2000;
 
 export class ClaudeLibrary {
   readonly at: Locations;
@@ -33,6 +36,7 @@ export class ClaudeLibrary {
   #notes = new Map<string, Note[]>();
   #sessions = new Map<string, StoredTranscript>();
   #scratch = new Map<string, Measured>();
+  #beside = new Map<string, Measured>();
   #written = new Map<string, string>();
 
   constructor(locations: Locations = findLocations()) {
@@ -76,6 +80,7 @@ export class ClaudeLibrary {
     // `<project>.<hash>` folders only hold files saved from connectors; they are not projects.
     const ids = entries.filter((entry) => entry.isDirectory() && !/\.[0-9a-f]{16}$/.test(entry.name)).map((entry) => entry.name);
     const projects = (await Promise.all(ids.map((id) => this.#readProject(id, known)))).filter((project) => project !== null);
+    this.#dropGone(); // Claude Code deletes old conversations by itself.
 
     const links = await this.memoryLinks();
     const byId = new Map(projects.map((project) => [project.id, project]));
@@ -115,7 +120,7 @@ export class ClaudeLibrary {
         const stat = await fsp.stat(file).catch(() => null);
         if (!stat) return;
         const before = this.#sessions.get(file);
-        const stored: StoredTranscript = before && before.index.size <= stat.size ? before : { file, bytes: 0, modified: 0, index: emptyIndex(), read: null };
+        const stored: StoredTranscript = before && before.index.size <= stat.size ? before : { file, bytes: 0, modified: 0, index: emptyIndex(), tried: '', read: null };
         stored.bytes = stat.size;
         stored.modified = stat.mtimeMs;
         if (!stored.index.size) await peek(stored);
@@ -228,9 +233,10 @@ export class ClaudeLibrary {
     const { index } = stored;
     return {
       kind: 'conversation', projectId: project.id, sessionId, path: stored.file,
-      title: index.customTitle || index.aiTitle || firstLine(index.firstPrompt) || 'Untitled conversation',
+      title: titleOfStored(stored),
       started: index.started, modified: stored.modified, bytes: stored.bytes, cwd: index.folders[0] ?? null,
       running: project.running.some((one) => one.sessionId === sessionId),
+      prompts: index.size ? index.asks.length : null, opening: index.firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 160),
       scratchpad: this.scratchpads(project.id, sessionId)[0] ?? null,
     };
   }
@@ -238,11 +244,41 @@ export class ClaudeLibrary {
   /** Reads what is new in a transcript. Several callers at once share one pass. */
   async index(projectId: string, sessionId: string): Promise<TranscriptIndex> {
     const stored = this.#stored(projectId, sessionId);
-    if (stored.index.size >= stored.bytes) return stored.index;
-    stored.read ??= readOn(stored.file, stored.index).finally(() => {
+    stored.read ??= this.#readOn(stored).finally(() => {
       stored.read = null;
     });
     return stored.read;
+  }
+
+  async #readOn(stored: StoredTranscript): Promise<TranscriptIndex> {
+    // Claude may have written more since the last scan, or deleted it.
+    const now = fs.statSync(stored.file, { throwIfNoEntry: false });
+    if (!now) {
+      this.#sessions.delete(stored.file);
+      throw new Error('That conversation is no longer there.');
+    }
+    [stored.bytes, stored.modified] = [now.size, now.mtimeMs];
+    const tried = stateOf(stored);
+    if (tried === stored.tried && stored.index.size >= now.size) return stored.index;
+    try {
+      // Records can be taken out again. Then nothing is where it was.
+      if (now.size < stored.index.size || (await markOf(stored)) !== stored.index.mark) {
+        const anew = { ...stored, index: emptyIndex() };
+        await peek(anew);
+        stored.index = anew.index;
+      }
+      return await readOn(stored.file, stored.index);
+    } finally {
+      stored.tried = tried;
+    }
+  }
+
+  /** Conversations with something new to read. What could not be read to its end waits until it changes, or it would be read for ever. */
+  unread(): Conversation[] {
+    return this.conversations().filter((one) => {
+      const stored = this.#stored(one.projectId, one.sessionId);
+      return stored.index.size < stored.bytes && stored.tried !== stateOf(stored);
+    });
   }
 
   indexNow(projectId: string, sessionId: string): TranscriptIndex {
@@ -258,11 +294,23 @@ export class ClaudeLibrary {
     return { conversation, messages: await readMessages(conversation.path, index, start, end), from: start, to: end, total };
   }
 
-  /** Existing scratchpad folders of a session, in both layouts Claude Code has used. */
+  async asks(projectId: string, sessionId: string): Promise<Ask[]> {
+    return asksIn(await this.index(projectId, sessionId));
+  }
+
+  /** Where a session's files of one kind are, in every layout Claude Code has used. Only folders that exist. */
+  places(projectId: string, sessionId: string, area: Area): string[] {
+    const own = this.projectFolder(projectId);
+    if (!SESSION_ID.test(sessionId)) throw new Error('Unknown conversation.');
+    const name = area === 'output' ? 'tasks' : 'scratchpad';
+    const folders = area === 'results'
+      ? [path.join(own, sessionId, 'tool-results')]
+      : this.at.tempRoots.flatMap((root) => [path.join(root, projectId, sessionId, name), path.join(root, 's', shortScratchpadName(sessionId), name)]);
+    return folders.filter((folder) => fs.existsSync(folder));
+  }
+
   scratchpads(projectId: string, sessionId: string): string[] {
-    return this.at.tempRoots
-      .flatMap((root) => [path.join(root, projectId, sessionId, 'scratchpad'), path.join(root, 's', shortScratchpadName(sessionId), 'scratchpad')])
-      .filter((folder) => fs.existsSync(folder));
+    return this.places(projectId, sessionId, 'scratchpad');
   }
 
   /** Sessions with something in the temp folder, whether or not a transcript is left. */
@@ -283,10 +331,10 @@ export class ClaudeLibrary {
         const found = await walk(folder, { bundle: true });
         for (const one of found.files) {
           if (one.link !== null) continue;
-          files.push({ kind: 'file', projectId, sessionId, file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: lookOf(one.file), bundle: null });
+          files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: lookOf(one.file), title: null, bundle: null, link: null });
         }
         for (const one of found.bundles) {
-          files.push({ kind: 'file', projectId, sessionId, file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: 'binary', bundle: { files: one.files } });
+          files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: 'binary', title: null, bundle: { files: one.files }, link: null });
         }
       }
     }
@@ -302,6 +350,50 @@ export class ClaudeLibrary {
     return files;
   }
 
+  /** What a project's sessions left beside their scratchpads: output of background commands, and long answers saved as files. */
+  async beside(projectId: string): Promise<ScratchFile[]> {
+    const before = this.#beside.get(projectId);
+    if (before && Date.now() < before.until) {
+      // Its conversation may have been read since.
+      for (const one of before.files) one.title ??= this.titleOf(projectId, one.sessionId, one.area, one.file);
+      return before.files;
+    }
+    const files: ScratchFile[] = [];
+    for (const sessionId of await this.sessionIds(projectId)) {
+      for (const area of ['output', 'results'] as const) {
+        for (const folder of this.places(projectId, sessionId, area)) {
+          for (const one of (await walk(folder)).files) {
+            // The output of an agent is a link to its transcript.
+            const leads = one.link === null || allowed(one.path, [this.at.projectsDir, ...this.at.tempRoots]) !== null;
+            const stat = one.link !== null && leads ? fs.statSync(one.path, { throwIfNoEntry: false }) : null;
+            if (one.link !== null && !stat?.isFile()) continue;
+            files.push({
+              kind: 'file', projectId, sessionId, area, file: one.file, path: one.path, bytes: stat ? stat.size : one.bytes, modified: stat ? stat.mtimeMs : one.modified,
+              look: lookOf(one.file), title: this.titleOf(projectId, sessionId, area, one.file), bundle: null, link: null,
+            });
+          }
+        }
+      }
+    }
+    this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
+    return files;
+  }
+
+  /** What a file with a meaningless name was for, as far as the conversation has been read. */
+  titleOf(projectId: string, sessionId: string, area: Area, file: string): string | null {
+    if (area === 'scratchpad') return null;
+    const name = path.basename(file).replace(/\.\w+$/, '');
+    return this.#sessions.get(path.join(this.projectFolder(projectId), `${sessionId}.jsonl`))?.index.names.get(name) ?? null;
+  }
+
+  sessionTitle(projectId: string, sessionId: string): string {
+    return this.titleNow(projectId, sessionId) ?? 'A conversation that is gone';
+  }
+  titleNow(projectId: string, sessionId: string): string | null {
+    const stored = this.#sessions.get(path.join(this.projectFolder(projectId), `${sessionId}.jsonl`));
+    return stored ? titleOfStored(stored) : null;
+  }
+
   /** Scratchpad files counted so far, without waiting. */
   filesNow(projectId: string): ScratchFile[] {
     return this.#scratch.get(projectId)?.files ?? [];
@@ -314,6 +406,11 @@ export class ClaudeLibrary {
   /** Call after a change, so that the next look reads the disk again. */
   forget(): void {
     this.#scratch.clear();
+    this.#beside.clear();
+    this.#dropGone();
+  }
+
+  #dropGone(): void {
     for (const file of this.#sessions.keys()) if (!fs.existsSync(file)) this.#sessions.delete(file);
   }
 
@@ -321,7 +418,7 @@ export class ClaudeLibrary {
     const project = this.project(projectId);
     if (!project.folder) return [];
     const touched = new Set<string>();
-    for (const one of this.conversations(projectId)) for (const file of (await this.index(projectId, one.sessionId)).touched) touched.add(file);
+    for (const one of this.conversations(projectId)) for (const file of (await this.index(projectId, one.sessionId).catch(() => null))?.touched ?? []) touched.add(file);
     const taken = new Set(this.#projects.filter((one) => one.conversations).map((one) => one.folder));
     return suggestFolders(project.folder, touched, this.at.homeDir, (folder) => taken.has(folder));
   }
@@ -348,6 +445,23 @@ export class ClaudeLibrary {
     return list;
   }
 }
+
+const stateOf = ({ bytes, modified }: StoredTranscript): string => `${bytes}:${modified}`;
+
+/** The bytes just before the place up to which a transcript was read. */
+async function markOf({ file, index: { size } }: StoredTranscript): Promise<string> {
+  if (!size) return '';
+  const handle = await fsp.open(file);
+  try {
+    const buffer = Buffer.alloc(Math.min(MARK, size));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString('latin1', 0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+const titleOfStored = ({ index }: StoredTranscript): string => index.customTitle || index.aiTitle || firstLine(index.firstPrompt) || 'Untitled conversation';
 
 /** A session in `~/code/app/api` belongs to the nearest project, not to every folder above it. */
 function ownerOf(session: RunningSession, projects: Project[]): Project | undefined {

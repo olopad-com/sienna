@@ -1,7 +1,8 @@
 <script lang="ts">
   import { count, formatBytes } from '../../shared/format.ts';
   import { service } from '../api.svelte.ts';
-  import Bar from '../parts/Bar.svelte';
+  import History from '@lucide/svelte/icons/history';
+  import Head from '../parts/Head.svelte';
   import { store } from '../store.svelte.ts';
   import { fullDate } from '../words.ts';
 
@@ -14,9 +15,8 @@
   const list = $derived((void round, void store.round, service.activity()));
 </script>
 
-<Bar />
+<Head large kind={{ tone: 'other', icon: History }} title="Changes" />
 <article>
-  <h1>Changes</h1>
   <p class="soft lead">Everything Sienna changed, newest first. Undo puts files back where they were, and keeps what Claude wrote since.</p>
   {#await list then items}
     {#if items.length}
@@ -43,8 +43,8 @@
 </article>
 
 <style>
-  article { flex: 1; overflow-y: auto; padding: 12px 40px 40px 34px; }
-  .lead { margin: 8px 0 18px; max-width: 62ch; }
+  article { flex: 1; overflow-y: auto; padding: 24px 40px 40px 86px; }
+  .lead { margin: 0 0 18px; max-width: 62ch; }
   ul { list-style: none; padding: 0; display: grid; gap: 4px; }
   li { display: flex; align-items: center; gap: 8px; padding: 12px 10px 12px 16px; background: var(--raised); border-radius: 8px; }
   .words { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; padding-right: 12px; }
@@ -52,5 +52,6 @@
   .cut { color: var(--warn); }
   .undone strong { color: var(--muted); }
   .none { display: grid; gap: 4px; padding-top: 14px; }
+  @container (max-width: 640px) { article { padding-left: 26px; padding-right: 26px; } }
   @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } }
 </style>

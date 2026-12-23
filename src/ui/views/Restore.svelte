@@ -4,7 +4,8 @@
   import type { Outcome, RestoredProject, RestorePreview } from '../../core/types.ts';
   import { count, formatBytes } from '../../shared/format.ts';
   import { host, service } from '../api.svelte.ts';
-  import Bar from '../parts/Bar.svelte';
+  import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
+  import Head from '../parts/Head.svelte';
   import Check from '../parts/Check.svelte';
   import Choice from '../parts/Choice.svelte';
   import Progress from '../parts/Progress.svelte';
@@ -57,18 +58,17 @@
     await store.refresh();
     outcome = result;
     await tick();
-    title?.focus({ preventScroll: true });
+    title?.focus();
   }
 </script>
 
-<Bar />
+<Head large bind:heading={title} kind={{ tone: 'other', icon: ArchiveRestore }} title={error ? 'This backup can’t be read' : (outcome?.title ?? `Restore ${baseName(file)}`)} />
 {#if error}
-  <article><h1>This backup can’t be read</h1><p class="soft lead">{error}</p><button class="button" onclick={() => { store.back(); void store.restore(); }}>Choose another file</button></article>
+  <article><p class="soft lead">{error}</p><button class="button" onclick={() => { store.back(); void store.restore(); }}>Choose another file</button></article>
 {:else if outcome}
   {const { activityId, title: what, detail, restored = [] } = $derived(outcome)}
   {const only = $derived(restored.length === 1 ? store.project(restored[0]?.id ?? '') : undefined)}
   <article>
-    <h1 tabindex="-1" bind:this={title}>{what}</h1>
     <p class="soft lead">{detail}.{leftOut ? ' MCP servers and allowed tools were not restored, because that box was not ticked.' : ''}</p>
     <ul class="results">
       {#each restored as one (one.id)}
@@ -88,7 +88,6 @@
 {:else if preview}
   {const { manifest } = $derived(preview)}
   <article>
-    <h1>Restore {baseName(file)}</h1>
     <p class="soft lead">Made on {dateOnly(Date.parse(manifest.created))} on {PLATFORMS[manifest.platform] ?? 'another computer'}, {count(manifest.files, 'file')}, {formatBytes(manifest.bytes)}.</p>
 
     <h2>If something is already here</h2>
@@ -144,8 +143,8 @@
 {/if}
 
 <style>
-  article { flex: 1; overflow-y: auto; padding: 12px 40px 28px 34px; }
-  .lead { margin: 8px 0 8px; max-width: 62ch; }
+  article { flex: 1; overflow-y: auto; padding: 24px 40px 28px 86px; }
+  .lead { margin: 0 0 8px; max-width: 62ch; }
   h2 { margin: 26px 0 8px; }
   .head { display: flex; align-items: baseline; gap: 14px; }
   ul { list-style: none; padding: 0; margin: 0 -14px; }
@@ -153,6 +152,7 @@
   .results { margin: 20px 0 0; display: grid; gap: 4px; }
   .results li { grid-template-columns: minmax(180px, 5fr) 6fr auto; gap: 4px 16px; align-items: baseline; padding: 10px 16px; background: var(--raised); }
   .results span { min-width: 0; }
+  .results .link { color: var(--accent-hover); }
   .results strong { display: block; font-weight: 600; }
   .to { padding: 11px 14px 11px 0; display: flex; flex-wrap: wrap; gap: 0 12px; }
   .to .small { flex-basis: 100%; }
@@ -163,7 +163,8 @@
   .runs li { grid-template-columns: minmax(170px, 4fr) 8fr; align-items: baseline; gap: 4px 16px; padding: 8px 14px; background: var(--raised); }
   .runs .small, .more { display: block; }
   .runs code { font: 14px/1.5 var(--mono); color: var(--soft); overflow-wrap: anywhere; }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 34px 20px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
   footer .small { margin-left: 6px; }
+  @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
   @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
 </style>

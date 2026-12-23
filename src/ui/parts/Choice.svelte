@@ -24,6 +24,8 @@
   .name { font-weight: 600; }
   .chosen .name { color: var(--accent-hover); }
   .detail { color: var(--muted); }
+  label:hover:not(.chosen) .detail { color: var(--soft); }
   .chosen .detail { color: var(--chosen-soft); }
+  @media (forced-colors: active) { label { border: 1px solid ButtonText; } .chosen { outline: 2px solid Highlight; } }
   @media (max-width: 1080px) { fieldset { grid-auto-flow: row; } }
 </style>

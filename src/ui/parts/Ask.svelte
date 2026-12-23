@@ -1,5 +1,6 @@
 <script lang="ts">
   import { backdropDismiss } from '../backdrop-dismiss.ts';
+  import { read } from '../reading-keys.ts';
   import { store, type Question } from '../store.svelte.ts';
 
   let { question }: { question: Question } = $props();
@@ -7,7 +8,15 @@
   const close = (): void => {
     if (!working) store.question = null;
   };
-  const show = (dialog: HTMLDialogElement): void => dialog.showModal();
+  /** The keyboard goes back to where it was, or to the title of the page that is open now. */
+  const show = (dialog: HTMLDialogElement): (() => void) => {
+    const before = document.activeElement;
+    dialog.showModal();
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus({ preventScroll: true });
+      else void read();
+    };
+  };
 
   async function go(): Promise<void> {
     working = true;

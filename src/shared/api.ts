@@ -1,7 +1,12 @@
 /** What the interface may ask for. Everything else stays on the other side of the bridge. */
 import type {
-  Activity, BackupOptions, BackupSizes, CarryPlan, CarryRequest, Conversation, FolderSuggestion, Library, Note, Outcome, Progress, Project, Recovered, RestorePreview, RestoreRequest, ScratchFile, SearchResult, Transcript,
+  Activity, Ask, BackupOptions, BackupSizes, Below, CarryPlan, CarryRequest, Conversation, Encoding, FileFilter, FileRef, Folder, Followed, FolderSuggestion, Library, Note, Outcome, Place, Progress, Project, Recovered, RestorePreview, RestoreRequest, ScratchFile, SearchResult, TextPart, Transcript,
 } from '../core/types.ts';
+
+import type { From, Known } from '../core/read-text.ts';
+import type { FileSort, Weight } from './sorts.ts';
+
+export interface Left { sorts: Record<FileSort, number>; /** The newest few. */ pictures: ScratchFile[]; images: number }
 
 /** Work on Claude Code's files. Runs in a process of its own, so the window never waits for the disk. */
 export interface ServiceApi {
@@ -9,11 +14,24 @@ export interface ServiceApi {
   /** Changes that were cut off and have been put back, or not. Each is told once. */
   recovered(): Recovered[];
   /** Everything kept for one project, or for all of them. Counting scratchpad files can take seconds; without `count`, `filesTotal` is null until someone asked. */
-  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; filesTotal: number | null; projects: Project[] };
+  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; filesTotal: number | null; sorts: Record<FileSort, number>; projects: Project[]; /** The newest pictures, and how many there are. */ pictures: ScratchFile[]; images: number; /** What each conversation left behind, by its id. */ left: Record<string, Left>; /** Files of every project counted so far. */ filesBy: Record<string, number> };
   search(text: string, projectId?: string): SearchResult;
-  note(projectId: string, file: string): { note: Note; body: string };
+  /** A note: what it says, and the whole file with the lines Claude keeps above it. */
+  note(projectId: string, file: string): { note: Note; body: string; source: string };
   transcript(projectId: string, sessionId: string, from?: number, to?: number): Transcript;
-  file(projectId: string, sessionId: string, file: string): { file: ScratchFile; text: string | null; cut: boolean };
+  /** Everything the person wrote in a conversation, to jump to. */
+  asks(projectId: string, sessionId: string): Ask[];
+  /** What is in one place of the file browser now. Scratchpads are added up by `browse` with `count`. */
+  folder(place: Place): Folder;
+  /** The files below a place, newest first. The filter is for `all`. */
+  below(place: Place, what: 'media' | 'all', filter?: FileFilter): Below;
+  /** What fills a place, by sort, the heaviest first. */
+  weights(place: Place): Weight[];
+  file(ref: FileRef): ScratchFile;
+  /** A part of a text file, or null when it is not text. */
+  text(ref: FileRef, from: From, encoding?: Encoding): TextPart | null;
+  /** What happened to it since: asked again and again while it is on screen. */
+  follow(ref: FileRef, known: Known): Followed;
   sessionFiles(projectId: string, sessionId: string): ScratchFile[];
   suggest(projectId: string): FolderSuggestion[];
   planCarry(request: CarryRequest): CarryPlan;
@@ -57,6 +75,8 @@ export interface HostApi {
   saveCopy(path: string): string | null;
   show(path: string): void;
   openFolder(path: string): void;
+  /** Opens a picture, page or document of Claude Code's in the program the system uses for it. Never something that runs. */
+  openFile(path: string): void;
   openLink(url: string): void;
   copy(text: string): void;
 }
@@ -70,6 +90,8 @@ export interface Events {
   progress: Progress;
   /** Conversations read so far for searching. */
   indexed: { done: number; total: number };
+  /** Escape was pressed, wherever in the window. A PDF keeps its keys from the page around it. */
+  escape: null;
 }
 
 export interface Bridge {

@@ -31,3 +31,8 @@ export const showFound = (query: string) => (root: HTMLElement): (() => void) =>
     if (CSS.highlights.get('found') === mine) CSS.highlights.delete('found');
   };
 };
+
+/** The first marked words inside an element. */
+export function foundIn(element: Element): Range | undefined {
+  return ([...(CSS.highlights.get('found') ?? [])] as Range[]).find((range) => element.contains(range.startContainer));
+}

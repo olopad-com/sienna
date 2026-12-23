@@ -28,7 +28,7 @@ test('move: a renamed project keeps everything', async (t) => {
   await thenUndo(b, () => carry(b.library, b.journal, ask(b, from, to)), async () => {
     assert.equal(await there(b.data(from)), false);
     const project = b.library.project(folderName(to));
-    assert.deepEqual([project.folder, project.folderState, project.notes, project.conversations, project.files], [to, 'present', 7, 3, 7]);
+    assert.deepEqual([project.folder, project.folderState, project.notes, project.conversations, project.files], [to, 'present', 7, 3, 38]);
     assert.deepEqual(b.library.conversations(project.id).map((one) => one.sessionId), sessions, 'same ids, so they can be resumed');
     assert.match(await read(path.join(b.data(to), 'memory', 'tide-tables-source.md')), /harbour-clock\/src\/import\.ts/);
     assert.equal(b.library.project(folderName(path.join(to, 'kiosk'))).conversations, 1, 'the folder below came along');
@@ -85,7 +85,7 @@ test('copy: both projects go their own way', async (t) => {
     assert.equal(copied?.title, original?.title);
     const text = await read(copied!.path);
     assert.ok(!text.includes(original!.sessionId) && !text.includes('bridge-session'));
-    assert.equal(b.library.project(folderName(to)).files, 2, 'its scratchpad came along');
+    assert.equal(b.library.project(folderName(to)).files, 3, 'its scratchpad came along');
     const config = JSON.parse(await read(b.library.at.configFile));
     assert.equal(config.projects[to]?.hasTrustDialogAccepted, undefined, 'trust is never copied');
   });

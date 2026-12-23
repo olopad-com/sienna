@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { folderName } from '../src/core/paths.ts';
 import { open } from '../test/ui/open.ts';
+import { button, files, heading, nav, row, search, show } from '../test/ui/steps.ts';
 
 const out = 'docs/images';
 await fsp.mkdir(out, { recursive: true });
@@ -17,19 +18,36 @@ const o = await open({
 });
 const { page } = o;
 const shot = async (name: string): Promise<void> => {
+  await page.mouse.move(0, 0);
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${out}/${name}.png` });
 };
-await page.getByRole('button', { name: 'Reconnect' }).click();
-await page.getByRole('button', { name: 'Move to harbour-clock' }).waitFor();
+await button(o, 'Reconnect').click();
+await button(o, 'Move to harbour-clock').waitFor();
 await shot('reconnect');
-await page.getByLabel('Search', { exact: true }).fill('harbour office');
-await page.getByText('7 results').waitFor();
+
+await search(o).fill('harbour office');
+await page.getByText(/^[78] results/).waitFor();
 await page.locator('section [data-row]').first().click();
 await shot('search');
 await page.getByLabel('Clear the search').click();
-await page.getByRole('button', { name: /^Scratchpad files/ }).click();
-await page.getByRole('button', { name: 'spring-tide.svg' }).click();
-await page.getByRole('heading', { name: 'spring-tide.svg' }).click();
-await shot('scratchpad');
+
+await nav(o, /^Conversations/).click();
+await page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).click();
+await heading(o, 'Fix the spring tide drift').waitFor();
+await page.locator('main summary').filter({ hasText: '2 steps' }).click();
+await shot('conversation');
+
+await nav(o, /^Files/).click();
+await row(o, 'tide-clock').click();
+await row(o, 'Fix the spring tide drift').click();
+await show(o, 'Gallery').click();
+await shot('gallery');
+
+await show(o, 'Folders').click();
+await row(o, 'Command output').click();
+await files(o).getByRole('heading', { level: 1, name: 'Command output' }).waitFor();
+await row(o, 'Watch the display').click();
+await page.locator('main .reader').waitFor();
+await shot('log');
 await o.close();

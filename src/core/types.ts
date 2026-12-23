@@ -1,4 +1,5 @@
 /** Shapes shared by the core, the service process and the interface. */
+import type { FileSort } from '../shared/sorts.ts';
 
 export type ItemKind = 'note' | 'conversation' | 'file';
 
@@ -61,26 +62,124 @@ export interface Conversation {
   bytes: number;
   cwd: string | null;
   running: boolean;
+  /** How often the person wrote something, once the conversation has been read. */
+  prompts: number | null;
+  /** The first thing they wrote. */
+  opening: string;
   /** Scratchpad folder, when it still exists. */
   scratchpad: string | null;
 }
 
-export interface ScratchFile {
-  kind: 'file';
+/** What a session leaves behind: its scratchpad, what its background commands print, and long answers saved beside the conversation. */
+export type Area = 'scratchpad' | 'output' | 'results';
+
+/** Names one file of a session, wherever it is on the disk. */
+export interface FileRef {
   projectId: string;
   sessionId: string;
-  /** Path inside the scratchpad, with forward slashes. */
+  area: Area;
+  /** Path inside its area, with forward slashes. */
   file: string;
+  /** Where it was found: a conversation can have two scratchpads, with the same name in both. */
+  path?: string;
+}
+
+export interface ScratchFile extends FileRef {
+  kind: 'file';
   path: string;
   bytes: number;
   modified: number;
   look: FileLook;
+  /** What the command or answer behind it was for, when the conversation says so. Its own name means nothing to a person. */
+  title: string | null;
   /** A folder of downloaded dependencies, shown as one entry. */
   bundle: { files: number } | null;
+  /** Where a link leads that Sienna does not follow, because it leaves Claude Code's folders. */
+  link: string | null;
+  /** In pixels, for the pictures of a gallery. */
+  size?: { width: number; height: number } | null;
 }
 
-export type FileLook = 'image' | 'markdown' | 'text' | 'pdf' | 'binary';
+export type FileLook = 'image' | 'video' | 'audio' | 'markdown' | 'text' | 'pdf' | 'binary';
 export type Item = Note | Conversation | ScratchFile;
+
+/** A spot in the file browser: every project, one project, one conversation, or a folder inside it. */
+export interface Place {
+  projectId: string | null;
+  sessionId: string | null;
+  area: Area;
+  /** Inside the area, with forward slashes; empty for its top. */
+  folder: string;
+}
+
+export interface FolderRow {
+  type: 'project' | 'session' | 'output' | 'results' | 'folder' | 'packages';
+  name: string;
+  place: Place;
+  /** Null while nobody has counted yet. */
+  files: number | null;
+  bytes: number | null;
+  modified: number;
+  /** The newest pictures inside, for a glimpse of it. */
+  pictures: { path: string; modified: number }[];
+  /** Open in Claude Code now. */
+  running: boolean;
+}
+
+export interface Folder {
+  place: Place;
+  /** From the top down to here. */
+  trail: { name: string; place: Place }[];
+  /** The folder on the disk, when there is one. */
+  path: string | null;
+  folders: FolderRow[];
+  files: ScratchFile[];
+  /** False while scratchpads are still being counted. */
+  counted: boolean;
+}
+
+export interface FileFilter {
+  only?: FileSort | null;
+  /** Every word has to be in the name, or in the name of a folder it is in. */
+  contains?: string;
+}
+
+export interface Below {
+  /** The newest of them. */
+  files: ScratchFile[];
+  /** How many there are in all. */
+  total: number;
+  /** By sort, whatever the filter for sorts says. */
+  sorts: Record<FileSort, number>;
+  /** What their conversations are called, by session. One that is gone is not in it. */
+  titles: Record<string, string>;
+  counted: boolean;
+}
+
+export type Encoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1252';
+
+/** A stretch of a text file. Parts start and end at a line, unless one line is longer than a part. */
+export interface TextPart {
+  text: string;
+  from: number;
+  to: number;
+  /** Size of the whole file at that moment. */
+  size: number;
+  modified: number;
+  /** Lines before `from`; null when the reader knows better than the disk. */
+  linesBefore: number | null;
+  encoding: Encoding;
+  /** Recognise this file and what was read of it, for `follow`. */
+  id: string;
+  mark: string;
+}
+
+export type Followed =
+  | { state: 'same' }
+  | { state: 'more'; part: TextPart }
+  /** Written anew: what was read before no longer holds. */
+  | { state: 'new' }
+  | { state: 'gone' };
 
 export interface Library {
   configDir: string;
@@ -118,13 +217,38 @@ export interface SearchResult {
 export type Block =
   | { type: 'text'; text: string }
   | { type: 'image'; media: string; data: string }
-  | { type: 'tool'; name: string; summary: string; input: string; result: string; failed: boolean };
+  | Tool;
+
+/** One thing Claude did, with what came of it. */
+export interface Tool {
+  type: 'tool';
+  name: string;
+  summary: string;
+  /** What it was asked, by name. Lists and groups are written out in lines. */
+  fields: Record<string, string>;
+  result: string;
+  /** Without this, an empty result only means that none is there yet. */
+  answered: boolean;
+  failed: boolean;
+}
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant' | 'summary';
+  /** Position in the conversation, as `Ask` and `Hit` count it. */
+  at: number;
+  /** `stop`: the person interrupted Claude, without a word. */
+  role: 'user' | 'assistant' | 'summary' | 'stop';
   time: number;
   blocks: Block[];
+}
+
+/** Something the person wrote, to find the way in a long conversation. */
+export interface Ask {
+  at: number;
+  time: number;
+  text: string;
+  /** Steps that failed before the next one. */
+  failed: number;
 }
 
 export interface Transcript {

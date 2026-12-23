@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,19 +17,25 @@ export interface Opened {
   close: () => Promise<void>;
 }
 
+// So that what has to be tidied up is, also when a run is stopped.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1));
+
 /** Opens the built app on an invented library, off screen unless SIENNA_SHOW is set. */
 export async function open(options: { width?: number; height?: number; prepare?: (sample: Sample) => Promise<void>; binary?: string } = {}): Promise<Opened> {
   const root = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'sienna-ui-')));
+  // The temp folder is often kept in memory: nothing may stay behind, also when a run fails half-way.
+  const tidy = (): void => fs.rmSync(root, { recursive: true, force: true });
+  process.once('exit', tidy);
   const sample = await makeSample(path.join(root, 'sample'));
   await options.prepare?.(sample);
   const data = path.join(root, 'app-data');
   await fsp.mkdir(data, { recursive: true });
   await fsp.writeFile(path.join(data, 'window.json'), JSON.stringify({ width: options.width ?? 1440, height: options.height ?? 900 }));
-  const hidden = process.platform === 'linux' && !process.env.SIENNA_SHOW ? ['--ozone-platform=headless', '--ozone-override-screen-size=2000,1300'] : [];
+  const hidden = process.platform === 'linux' && !process.env.SIENNA_SHOW ? ['--ozone-platform=headless', '--ozone-override-screen-size=2600,1500'] : [];
   // Set by VS Code's terminal, and it would turn Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...inherited } = process.env as Record<string, string>;
   const app = await _electron.launch({
-    ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : ['.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
+    ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
@@ -45,6 +52,7 @@ export async function open(options: { width?: number; height?: number; prepare?:
     close: async () => {
       await app.close().catch(() => undefined); // It may have closed itself.
       await fsp.rm(root, { recursive: true, force: true });
+      process.off('exit', tidy);
     },
   };
 }

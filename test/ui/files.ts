@@ -1,0 +1,613 @@
+/** The file browser, the gallery and the reader, with a real mouse and keyboard. */
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { shortScratchpadName } from '../../src/core/paths.ts';
+import { drift } from '../../scripts/sample-pictures.ts';
+import type { Opened } from './open.ts';
+import { button, data, drag, files, focused, heading, nav, pads, row, search, show, there, tile, until, type Scenario } from './steps.ts';
+
+const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
+export const inTide = async (o: Opened): Promise<void> => {
+  await nav(o, /^Files/).click();
+  await row(o, 'tide-clock').click();
+  await row(o, 'Fix the spring tide drift').click();
+  await place(o, 'Fix the spring tide drift').waitFor();
+};
+const line = (i: number): string => `2026-03-14 16:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${i % 100 === 50 ? 'ERROR' : 'INFO '} display: line ${i} drawn${i === 1234 ? ' needle' : ''}\n`;
+export const lines = (from: number, n: number): string => Array.from({ length: n }, (_, i) => line(from + i)).join('');
+export const footer = (o: Opened) => o.page.locator('main .reader footer');
+/** The first and the last line a person can see. */
+export const seen = (o: Opened): Promise<{ first: string; last: string }> => o.page.evaluate(() => {
+  const box = document.querySelector('main .text > div')?.shadowRoot?.querySelector('.cm-scroller');
+  if (!box) return { first: '', last: '' };
+  const { top, bottom } = box.getBoundingClientRect();
+  const all = [...box.querySelectorAll('.cm-line')].filter((one) => one.textContent && !one.textContent.startsWith('Waiting for') && one.getBoundingClientRect().bottom > top + 1 && one.getBoundingClientRect().top < bottom - 1);
+  return { first: all[0]?.textContent ?? '', last: all.at(-1)?.textContent ?? '' };
+});
+export const over = async (o: Opened): Promise<void> => {
+  const box = (await o.page.locator('main .well .text').boundingBox())!;
+  await o.page.mouse.move(box.x + 200, box.y + 100);
+};
+
+export const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+
+export const fileScenarios: Scenario[] = [
+  ['the file browser walks down, back, up, and by keyboard', async (o) => {
+    await inTide(o);
+    assert.equal(await nav(o, /tide-clock/).getAttribute('aria-current'), 'true', 'the menu follows');
+    await row(o, 'check').click();
+    await place(o, 'check').waitFor();
+    await row(o, 'node_modules').click();
+    await place(o, 'node_modules').waitFor();
+    await o.page.keyboard.press('Alt+ArrowLeft');
+    await place(o, 'check').waitFor();
+    await o.page.keyboard.press('Backspace');
+    await place(o, 'Fix the spring tide drift').waitFor();
+    await until('the folder it came from has the keyboard', async () => (await focused(o)).startsWith('check'));
+    await o.page.keyboard.press('ArrowDown');
+    await o.page.keyboard.press('Enter');
+    await place(o, 'frames').waitFor();
+    await files(o).getByLabel('The way here').getByRole('button', { name: 'tide-clock' }).click();
+    await place(o, 'tide-clock').waitFor();
+    await files(o).getByRole('button', { name: 'Back', exact: true }).click();
+    await place(o, 'frames').waitFor();
+  }],
+  ['a file Claude writes appears in the open folder by itself', async (o) => {
+    await inTide(o);
+    await fsp.writeFile(path.join(await pads(o, 'tide-clock'), 'just-now.log'), lines(1, 5));
+    const written = files(o).getByRole('row').filter({ hasText: 'just-now.log' });
+    await written.getByText('Being written').waitFor();
+    await written.getByRole('button', { name: 'Follow' }).click();
+    await heading(o, 'just-now.log').waitFor();
+    await footer(o).getByText('Following').first().waitFor();
+  }],
+  ['the gallery opens pictures over the whole window, and a drag never closes them', async (o) => {
+    await inTide(o);
+    await show(o, 'Gallery').click();
+    await tile(o, 'phone.svg').click();
+    const viewer = o.page.getByRole('dialog');
+    const picture = viewer.locator('img.picture');
+    await viewer.getByRole('heading', { name: 'phone.svg' }).waitFor();
+    assert.ok(await picture.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)));
+    const [inside, stage] = [(await picture.boundingBox())!, (await viewer.locator('.stage').boundingBox())!];
+    const [on, off]: [number, number][] = [[inside.x + inside.width / 2, inside.y + inside.height / 2], [stage.x + 200, stage.y + 60]];
+    await drag(o, on!, off!);
+    await o.page.waitForTimeout(150);
+    assert.ok(await viewer.isVisible(), 'pressed on the picture, let go outside: stays open');
+    await drag(o, off!, on!);
+    await o.page.waitForTimeout(150);
+    assert.ok(await viewer.isVisible(), 'pressed outside, let go on the picture: stays open');
+    await o.page.keyboard.press('ArrowRight');
+    await until('the next picture', async () => !/phone\.svg/.test((await viewer.getByRole('heading').first().textContent()) ?? ''));
+    await o.page.keyboard.press('ArrowLeft');
+    await until('its own picture', async () => Math.abs(((await picture.boundingBox())?.width ?? 0) - inside.width) < 1); // Until then the one before is on screen.
+    await o.page.mouse.click(...off!);
+    await viewer.waitFor({ state: 'detached' });
+    assert.ok(await tile(o, 'phone.svg').evaluate((one) => one === document.activeElement), 'the keyboard is back on the picture');
+    await tile(o, 'a-day.webm').click();
+    const video = viewer.locator('video');
+    await until('the video is read', () => video.evaluate((one: HTMLVideoElement) => one.readyState >= 2));
+    assert.ok(await video.evaluate((one: HTMLVideoElement) => one.paused), 'it plays only when asked');
+    await video.evaluate((one: HTMLVideoElement) => void (one.currentTime = 3));
+    await until('it goes to another moment', () => video.evaluate((one: HTMLVideoElement) => !one.seeking && one.currentTime >= 2.9));
+    await o.page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+  }],
+  ['the latest files go by sort and by name', async (o) => {
+    await nav(o, /^Files/).click();
+    await nav(o, /^Logs/).click();
+    assert.equal(await show(o, 'Latest').getAttribute('aria-pressed'), 'true');
+    await row(o, 'Watch the display for an hour').waitFor();
+    assert.equal(await row(o, 'phone.svg').count(), 0);
+    await files(o).getByRole('group', { name: 'Which files' }).getByRole('button', { name: /^All/ }).click();
+    const field = files(o).getByLabel('Name contains');
+    await field.fill('hour frames');
+    await until('only the frames', async () => (await files(o).locator('button[data-row]').count()) > 5 && (await row(o, 'phone.svg').count()) === 0);
+    await field.fill('no-such-name');
+    await files(o).getByText('No file is called that').waitFor();
+    await field.press('Escape');
+    await row(o, 'phone.svg').waitFor();
+  }],
+  ['Back brings back the place in the list, its row and the keyboard', async (o) => {
+    const list = files(o).locator('.scroll');
+    const back = async (): Promise<void> => o.page.keyboard.press('Alt+ArrowLeft');
+    const top = (): Promise<number> => list.evaluate((one) => one.scrollTop);
+    const stays = (what: string, at: number): Promise<void> => until(`${what}: at ${at} again`, async () => (await list.count()) === 1 && Math.abs((await top()) - at) < 2);
+    const wheel = async (): Promise<number> => {
+      await list.hover();
+      const before = await top();
+      for (let i = 0; i < 4; i++) await o.page.mouse.wheel(0, 400);
+      await until('it has scrolled', async () => (await top()) === before + 1600);
+      return before + 1600;
+    };
+    const inSight = (): Promise<string> => list.evaluate((one) => {
+      const { top, bottom } = one.getBoundingClientRect();
+      const found = [...one.querySelectorAll<HTMLElement>('[data-row$=".png"]')].find((row) => row.getBoundingClientRect().top > top + 40 && row.getBoundingClientRect().bottom < bottom);
+      return found?.dataset.row?.split('/').at(-1) ?? '';
+    });
+    const reading = async (): Promise<void> => {
+      await o.page.keyboard.press('Enter');
+      await until('the page has the keyboard', async () => (await o.page.evaluate(() => document.activeElement?.tagName)) === 'H1');
+    };
+    const onto = (name: string) => until(`the keyboard is on ${name}`, () => o.page.evaluate((name) => (document.activeElement as HTMLElement).dataset.row?.endsWith(`/${name}`) ?? false, name));
+    await inTide(o);
+    await row(o, 'many').click();
+    await place(o, 'many').waitFor();
+    let at = await wheel();
+    await button(o, 'Changes').click();
+    await heading(o, 'Changes').waitFor();
+    await back();
+    await stays('folders', at);
+    // Opened, walked on, and read: one step back leads out of all that.
+    await row(o, 'n-045.png').click();
+    await heading(o, 'n-045.png').waitFor();
+    for (const name of ['n-046.png', 'n-047.png']) {
+      await o.page.keyboard.press('ArrowDown');
+      await heading(o, name).waitFor();
+    }
+    await reading();
+    await back();
+    await place(o, 'many').waitFor();
+    await stays('folders after a file', at);
+    await onto('n-047.png');
+    await o.page.keyboard.press('ArrowDown');
+    await onto('n-048.png');
+    await o.page.keyboard.press('Backspace');
+    await place(o, 'Fix the spring tide drift').waitFor();
+    await show(o, 'Latest').click();
+    await row(o, 'n-000.png').waitFor();
+    at = await wheel();
+    const file = await inSight();
+    await row(o, file).click();
+    await heading(o, file).waitFor();
+    await reading();
+    await back();
+    await stays('latest after a file', at);
+    await onto(file);
+    await show(o, 'Gallery').click();
+    await row(o, 'n-000.png').waitFor();
+    at = await wheel();
+    await nav(o, /^harbour-map/).click();
+    await row(o, 'moorings-today.svg').waitFor();
+    await back();
+    await stays('gallery', at);
+    // From the full window to its folder or its conversation, and back.
+    const name = await inSight();
+    const viewer = o.page.getByRole('dialog');
+    await row(o, name).click();
+    await viewer.getByRole('button', { name: 'Open in its folder' }).click();
+    await place(o, 'many').waitFor();
+    await onto(name);
+    await back();
+    await stays('gallery after its folder', at);
+    await onto(name);
+    await row(o, name).click();
+    await viewer.getByRole('button', { name: 'Open its conversation' }).click();
+    await until('the conversation has the keyboard', async () => (await o.page.evaluate(() => document.activeElement?.tagName)) === 'H1');
+    await back();
+    await stays('gallery after its conversation', at);
+    await onto(name);
+    // Other names are another list: the newest of them is in sight.
+    await show(o, 'Latest').click();
+    await stays('latest', 1600);
+    await files(o).getByLabel('Name contains').fill('9.png');
+    await stays('names with a 9', 0);
+    await files(o).getByLabel('Name contains').fill('');
+    await stays('every name', 1600);
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    await fsp.mkdir(path.join(pad, 'many'));
+    const [one, now] = [drift(320, 200), Date.now() / 1000];
+    for (let i = 0; i < 150; i++) {
+      const file = path.join(pad, 'many', `n-${String(i).padStart(3, '0')}.png`);
+      await fsp.writeFile(file, one);
+      await fsp.utimes(file, now - i, now - i);
+    }
+  } }],
+  ['Back, the menu and a search lead to the files they belong to', async (o) => {
+    const talk = 'Fix the spring tide drift';
+    await inTide(o);
+    await row(o, 'check').click();
+    await place(o, 'check').waitFor();
+    await nav(o, /^Media/).click();
+    await tile(o, 'phone.svg').waitFor(); // As many as the menu says, not only those of the folder that was open.
+    await show(o, 'Latest').click();
+    await row(o, 'phone.svg').click();
+    await heading(o, 'phone.svg').waitFor();
+    await nav(o, /^harbour-map/).click();
+    await row(o, 'unplaced.json').waitFor();
+    await o.page.keyboard.press('Alt+ArrowLeft');
+    await heading(o, 'phone.svg').waitFor();
+    await files(o).getByRole('button', { name: 'tide-clock' }).waitFor();
+    assert.equal(await row(o, 'phone.svg').getAttribute('aria-current'), 'true', 'its own list is beside it');
+    // A search that began here leaves the page that was found, and the names of conversations.
+    await nav(o, /^All projects/).click();
+    await place(o, 'All projects').waitFor();
+    await search(o).fill('harbour office');
+    await o.page.getByText(/results in 2 projects/).waitFor();
+    await nav(o, /^harbour-map/).click();
+    await o.page.waitForTimeout(150);
+    assert.ok((await files(o).getByText(talk).count()) > 0);
+    assert.equal(await files(o).getByText('A conversation that is gone').count(), 0);
+    await nav(o, /tide-clock/).click();
+    await nav(o, /^Everything/).click();
+    await o.page.getByLabel('Results').getByRole('button', { name: new RegExp(talk) }).first().click();
+    await heading(o, talk).waitFor();
+    await button(o, 'Clear the search').click();
+    await button(o, 'Clear the search').waitFor({ state: 'detached' });
+    await o.page.waitForTimeout(150);
+    assert.ok(await heading(o, talk).isVisible(), 'it stays open');
+    // What was removed is no place to go back to.
+    await nav(o, /^Files/).click();
+    await nav(o, /^harbour-map/).click();
+    await show(o, 'Folders').click();
+    await row(o, 'Map the old moorings').click();
+    await row(o, 'unplaced.json').click();
+    await button(o, /^Open its conversation/).click();
+    await heading(o, 'Map the old moorings').waitFor();
+    await o.page.locator('main').getByRole('button', { name: 'Remove', exact: true }).click();
+    await button(o, 'Remove conversation').click();
+    await o.page.getByRole('status').getByText('Conversation removed').waitFor();
+    await place(o, 'harbour-map').waitFor();
+  }],
+  ['the full window follows what happens to a file, and a PDF does not keep its keys', async (o) => {
+    const at = async (name: string): Promise<string> => path.join(await pads(o, 'tide-clock'), 'new', name);
+    await inTide(o);
+    await row(o, 'new').click();
+    await show(o, 'Gallery').click();
+    const viewer = o.page.getByRole('dialog');
+    const picture = viewer.locator('img.picture');
+    const shape = () => picture.evaluate((one: HTMLImageElement) => [one.naturalWidth, one.naturalHeight, parseFloat(one.style.width), parseFloat(one.style.height)].join());
+    await row(o, 'a.png').click();
+    await until('the picture', async () => (await picture.count()) === 1 && (await shape()) === '600,400,600,400');
+    const lie = await picture.getAttribute('style');
+    await o.page.keyboard.press('+');
+    await until('it is larger', async () => (await picture.getAttribute('style')) !== lie);
+    const large = await picture.getAttribute('style');
+    const source = await picture.getAttribute('src');
+    await fsp.writeFile(await at('a.png'), drift(600, 400));
+    await until('it is drawn again', async () => (await picture.getAttribute('src')) !== source);
+    assert.equal(await picture.getAttribute('style'), large, 'as large as before');
+    await fsp.writeFile(await at('a.png'), drift(400, 600));
+    await until('its new shape', async () => (await shape()) === '400,600,400,600');
+    await viewer.getByText('400 × 600').waitFor();
+    await fsp.rm(await at('b.png'));
+    await o.page.keyboard.press('ArrowRight');
+    await viewer.getByText('Deleted', { exact: true }).waitFor(); // It may be painted already, and stays then.
+    await o.page.keyboard.press('ArrowRight');
+    await viewer.getByRole('heading', { name: 'c.svg' }).waitFor();
+    await until('a drawing that only fades in', async () => (await picture.count()) === 1);
+    await o.page.keyboard.press('ArrowRight');
+    await viewer.getByText('This video can’t be played here').waitFor();
+    await viewer.getByRole('button', { name: 'Open in its own program' }).waitFor();
+    await o.page.keyboard.press('ArrowRight');
+    await viewer.getByRole('heading', { name: 'e.pdf' }).waitFor();
+    const page = (await viewer.locator('iframe').boundingBox())!;
+    const held = (): Promise<boolean> => o.page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
+    const press = async (): Promise<void> => {
+      // Until all of it is there, it may lose the keyboard again.
+      await until('the PDF is in its frame', async () => o.page.frames().filter((frame) => frame.url().startsWith('sienna://file/')).length === 2);
+      await until('the PDF has the keyboard', async () => {
+        await o.page.mouse.click(page.x + page.width / 2, page.y + page.height / 2);
+        return held();
+      });
+    };
+    await press();
+    await o.page.mouse.move(page.x - 40, page.y + 100, { steps: 3 });
+    await o.page.keyboard.press('ArrowLeft');
+    await viewer.getByRole('heading', { name: 'd.mp4' }).waitFor();
+    await o.page.keyboard.press('ArrowRight');
+    await viewer.getByRole('heading', { name: 'e.pdf' }).waitFor();
+    await press();
+    // Sent like this the key also reaches the page around the PDF, as one that is typed does not: that way is closed here.
+    await o.page.evaluate(() => document.addEventListener('cancel', (event) => { event.preventDefault(); event.stopImmediatePropagation(); }, true));
+    await o.app.evaluate(({ BrowserWindow }) => { for (const type of ['keyDown', 'keyUp'] as const) BrowserWindow.getAllWindows()[0]!.webContents.sendInputEvent({ type, keyCode: 'Escape' }); });
+    await viewer.waitFor({ state: 'detached' });
+    await show(o, 'Folders').click();
+    await row(o, 'd.mp4').click();
+    await o.page.locator('main').getByText('This video can’t be played here').waitFor();
+    assert.ok(o.complaints.every((one) => /404/.test(one)), o.complaints.join());
+    o.complaints.length = 0; // The deleted picture was asked for.
+  }, { prepare: async (sample) => {
+    const folder = path.join(await pads({ sample }, 'tide-clock'), 'new');
+    await fsp.mkdir(folder);
+    const now = Date.now() / 1000 - 60;
+    const all: [string, string | Buffer][] = [
+      ['a.png', drift(600, 400)], ['b.png', drift(600, 400)], ['d.mp4', 'nothing like a film'], ['e.pdf', PDF],
+      ['c.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><style>@keyframes in{from{opacity:0}} rect{animation:in 1s 0.2s both}</style><rect width="400" height="300" fill="#2b6"/></svg>'],
+    ];
+    for (const [name, content] of all) {
+      await fsp.writeFile(path.join(folder, name), content);
+      await fsp.utimes(path.join(folder, name), now, now - name.charCodeAt(0));
+    }
+  } }],
+  ['a log is followed as it grows, and waits for someone who scrolls up', async (o) => {
+    const log = path.join(await pads(o, 'tide-clock'), 'serve.log');
+    await inTide(o);
+    await row(o, 'serve.log').click();
+    await until('it opens at its end', async () => (await seen(o)).last.includes('line 3000 '));
+    await fsp.appendFile(log, lines(3001, 40));
+    await until('new lines come into sight', async () => (await seen(o)).last.includes('line 3040 '));
+    await button(o, /^30 errors/).waitFor();
+    await over(o);
+    await o.page.mouse.wheel(0, -900);
+    await footer(o).getByText('Following stopped').waitFor();
+    await o.page.waitForTimeout(250);
+    const { first } = await seen(o);
+    await fsp.appendFile(log, lines(3041, 12));
+    await button(o, /12 new lines/).waitFor();
+    assert.equal((await seen(o)).first, first, 'the text does not move while someone reads it');
+    await button(o, /12 new lines/).click();
+    await until('back at the end', async () => (await seen(o)).last.includes('line 3052 '));
+    await fsp.writeFile(log, lines(1, 20));
+    await footer(o).getByText('Written anew').waitFor();
+    await until('the new text', async () => (await seen(o)).last.includes('line 20 '));
+    await fsp.rm(log);
+    await footer(o).getByText('has been deleted').waitFor();
+    assert.ok((await seen(o)).last.includes('line 20 '), 'what was read stays');
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'serve.log'), lines(1, 3000)) }],
+  ['a very long log stands still for its reader, and following outlasts bursts and an emptied file', async (o) => {
+    const log = path.join(await pads(o, 'tide-clock'), 'pump.log');
+    await inTide(o);
+    await row(o, 'pump.log').click();
+    await until('the end', async () => (await seen(o)).last === 'line 340000');
+    await over(o);
+    await o.page.mouse.wheel(0, -900);
+    await footer(o).getByText('Following stopped').waitFor();
+    await o.page.waitForTimeout(250);
+    const { first } = await seen(o);
+    for (const added of ['20', '40', '60']) {
+      await fsp.appendFile(log, 'pumping\n'.repeat(20));
+      await button(o, `${added} new lines`).waitFor();
+      await o.page.waitForTimeout(60);
+      assert.equal((await seen(o)).first, first, 'the text does not move, however long it is');
+    }
+    await button(o, '60 new lines').click();
+    for (const from of [1, 40_001]) {
+      await fsp.appendFile(log, lines(from, 40_000)); // More than is read in one go.
+      await until('the end of the burst', async () => (await seen(o)).last.includes(`line ${from + 39_999} `));
+    }
+    const program = await fsp.open(log, 'r+');
+    let at = (await program.stat()).size;
+    const write = async (i: number): Promise<void> => void (at += (await program.write(line(i), at)).bytesWritten);
+    await program.truncate(0);
+    await write(50);
+    await until('what came after it was emptied', async () => (await seen(o)).first === line(50).trimEnd());
+    await o.page.keyboard.press('Control+f');
+    await o.page.getByLabel('Find in this file').fill('ERROR');
+    const status = o.page.locator('main .reader').getByRole('status');
+    await until('the count is told', async () => (await status.textContent()) === '1 of 1');
+    await write(150);
+    await o.page.locator('main .reader .count').getByText('1 of 2').waitFor();
+    assert.equal(await status.textContent(), '1 of 1', 'it is not told again with every new line');
+    await o.page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await o.page.evaluate(() => { const light = document.querySelector('main .text > div')?.shadowRoot?.querySelector('.cm-waiting i'); return light && getComputedStyle(light).animationName; }), 'none');
+    await program.close();
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'pump.log'), Array.from({ length: 340_000 }, (_, i) => `line ${i + 1}\n`).join('')) }],
+  ['a log can be read back, searched while typing, and starts anew under its reader', async (o) => {
+    const log = path.join(await pads(o, 'tide-clock'), 'long.log');
+    const first = async (): Promise<number> => Number(/line (\d+)/.exec((await seen(o)).first)?.[1]);
+    const scroller = (top: number): Promise<void> => o.page.evaluate((top) => void (document.querySelector('main .text > div')!.shadowRoot!.querySelector('.cm-scroller')!.scrollTop = top), top);
+    await inTide(o);
+    await row(o, 'long.log').click();
+    await until('its end', async () => (await seen(o)).last.includes('line 100000 '));
+    // Letter by letter: the newest match, not the first of the first letter.
+    await o.page.keyboard.press('Control+f');
+    await o.page.keyboard.type('ERROR', { delay: 60 });
+    await until('the newest error', async () => (await o.page.locator('main .count').textContent())?.replace(/^(.+) of \1$/, 'last') === 'last');
+    await o.page.keyboard.press('Escape');
+    await over(o);
+    await o.page.mouse.wheel(0, -200);
+    // The part before is read on the way up. No line may be skipped.
+    await scroller(2600);
+    await o.page.waitForTimeout(100);
+    const start = await first();
+    let before = start;
+    for (let i = 0; i < 40; i++) {
+      await o.page.mouse.wheel(0, -110);
+      await o.page.waitForTimeout(40);
+      const now = await first();
+      assert.ok(before - now <= 12 && now <= before, `from line ${before} to ${now}`);
+      before = now;
+    }
+    assert.ok(start - before > 150, `into the part before: from line ${start} to ${before}`);
+    await o.page.getByTitle('Go to the end (End)').click();
+    await until('its end again', async () => (await seen(o)).last.includes('line 100000 '));
+    // It starts anew with fewer lines than the place that is read. This went wrong at one height in eleven.
+    for (const top of [22_000, 22_021, 22_022]) {
+      await fsp.writeFile(log, lines(1, 1500));
+      await o.page.getByTitle('Go to the end (End)').click();
+      await until('all of it', async () => (await seen(o)).last.includes('line 1500 '));
+      await over(o);
+      await o.page.mouse.wheel(0, -900);
+      await footer(o).getByRole('button', { name: 'Follow', exact: true }).waitFor();
+      await scroller(top);
+      await o.page.waitForTimeout(120);
+      await fsp.writeFile(log, lines(1, 40));
+      await until(`the new text, read at ${top}`, async () => (await seen(o)).last.includes('line 40 '));
+      await fsp.appendFile(log, lines(41, 5));
+      await o.page.waitForTimeout(700);
+      await o.page.getByTitle('Go to the end (End)').click();
+      await until('what came after it', async () => (await seen(o)).last.includes('line 45 '));
+    }
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'long.log'), lines(1, 100_000)) }],
+  ['lines of JSON grow formatted, and new lines are counted from what was there', async (o) => {
+    const pad = await pads(o, 'tide-clock');
+    await inTide(o);
+    await row(o, 'events.jsonl').click();
+    await until('formatted', async () => (await seen(o)).first === '{');
+    await fsp.appendFile(path.join(pad, 'events.jsonl'), '{"last":"record"}\n');
+    await until('the new one', async () => o.page.evaluate(() => document.querySelector('main .text > div')?.shadowRoot?.textContent?.includes('"record"') ?? false));
+    assert.equal(await footer(o).getByText('Written anew').count(), 0, 'it only grew');
+    await row(o, 'words.txt').click();
+    await until('its start', async () => (await seen(o)).first.includes('line 1 '));
+    const more = footer(o).getByRole('button', { name: 'Load more' });
+    for (const part of ['4.2 MB of 5.2 MB', null]) {
+      await more.click();
+      await (part ? footer(o).getByText(part).waitFor() : more.waitFor({ state: 'detached' }));
+    }
+    await fsp.appendFile(path.join(pad, 'words.txt'), lines(1, 1));
+    await button(o, '1 new line').waitFor();
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    await fsp.writeFile(path.join(pad, 'events.jsonl'), `{"at":1,"what":"${'tide '.repeat(40)}"}\n{"at":2,"what":"tide"}\n`);
+    await fsp.writeFile(path.join(pad, 'words.txt'), lines(1, 100_000));
+  } }],
+  ['a table answers to the keys, and shows every row and cell', async (o) => {
+    await inTide(o);
+    await row(o, 'parts.csv').press('Enter');
+    const table = o.page.locator('main').getByRole('table');
+    await table.getByRole('cell', { name: 'extra three' }).waitFor();
+    assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['name', 'size', 'Column 3', 'Column 4', 'Column 5']);
+    await footer(o).getByText('503 rows').waitFor();
+    const top = (): Promise<number> => table.evaluate((one) => one.scrollTop);
+    await o.page.keyboard.press('Enter'); // The first opened it beside the list, this one goes on to it.
+    await until('the page has the keyboard', async () => (await focused(o)) === 'parts.csv' && (await o.page.evaluate(() => document.activeElement?.tagName)) === 'H1');
+    await o.page.keyboard.press('PageDown');
+    await until('a page further', async () => (await top()) > 200);
+    await o.page.keyboard.press('End');
+    await table.getByRole('cell', { name: 'bolt 500' }).waitFor();
+    await o.page.keyboard.press('Home');
+    await until('back at the start', async () => (await top()) === 0);
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'parts.csv'), `name,size\npipe a,5" wide\nnut,2,extra one,extra two,extra three\npipe b,6" wide\n${Array.from({ length: 500 }, (_, i) => `bolt ${i + 1},${i % 9}\n`).join('')}`) }],
+  ['a word is found in a part of a large log that was not read yet', async (o) => {
+    await inTide(o);
+    await row(o, 'soak.log').click();
+    await until('the end', async () => (await seen(o)).last.includes('line 200000 '));
+    await o.page.keyboard.press('Control+f');
+    await o.page.getByLabel('Find in this file').fill('needle');
+    await button(o, /Look in the rest/).click();
+    await until('the line', async () => { const { first, last } = await seen(o); const at = (text: string): number => Number(/line (\d+)/.exec(text)?.[1]); return at(first) <= 1234 && at(last) >= 1234; });
+    await o.page.keyboard.press('Escape');
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'soak.log'), lines(1, 200_000)) }],
+  ['shows pictures, text, tables, formatted notes and PDFs', async (o) => {
+    await inTide(o);
+    await row(o, 'spring-tide.svg').click();
+    await heading(o, 'spring-tide.svg').waitFor();
+    assert.equal(await o.page.locator('main img').first().evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)), true);
+    const ground = (where: string) => o.page.locator(`${where} img`).evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor));
+    const light = async (where: string): Promise<void> => until(`dark ink on a light ground: ${where}`, async () => (await ground(where)).includes('rgb(220, 210, 187)'));
+    await row(o, 'ink.svg').click();
+    await light('main .well');
+    await button(o, /its conversation/i).click();
+    await light('main');
+    await light('[aria-label="Results"]');
+    await o.page.keyboard.press('Alt+ArrowLeft');
+    await heading(o, 'ink.svg').waitFor();
+    await row(o, 'ink.md').click();
+    await light('main .prose');
+    await row(o, 'compare.csv').click();
+    await o.page.locator('main').getByRole('cell', { name: '5.41' }).waitFor();
+    await o.page.locator('main').getByRole('switch', { name: 'Table' }).click();
+    await until('its text', async () => (await seen(o)).first.startsWith('time,api'));
+    await row(o, 'notes-for-marta.md').click();
+    await o.page.locator('main .prose strong').getByText('8 minutes').waitFor();
+    await button(o, 'Source').click();
+    await until('the source', async () => /\*\*8 minutes\*\*/.test(await o.page.evaluate(() => document.querySelector('main .text > div')?.shadowRoot?.textContent ?? '')));
+    await row(o, 'chart.pdf').click();
+    await o.page.locator('main iframe').waitFor();
+    await until('the PDF is in its frame', async () => o.page.frames().some((frame) => frame.url().startsWith('sienna://file/')));
+    const copy = path.join(o.root, 'copy.csv');
+    await row(o, 'compare.csv').click();
+    await heading(o, 'compare.csv').waitFor();
+    await o.answer(copy);
+    await button(o, 'Save a copy').click();
+    await o.page.getByText('Copy saved').waitFor();
+    assert.match(await fsp.readFile(copy, 'utf8'), /13:58/);
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    await fsp.writeFile(path.join(pad, 'chart.pdf'), PDF);
+    await fsp.writeFile(path.join(pad, 'ink.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><circle cx="150" cy="100" r="60" fill="#14181c"/></svg>');
+    await fsp.writeFile(path.join(pad, 'ink.md'), 'The pump, seen from above:\n\n![The pump](ink.svg)\n');
+  } }],
+  ['a conversation with two scratchpads, its project folder kept elsewhere, and a login in it', async (o) => {
+    await inTide(o);
+    await row(o, 'frames').waitFor();
+    assert.equal(await files(o).locator('button[data-row]').filter({ hasText: 'frames' }).count(), 1, 'one row for both folders');
+    const plans = files(o).locator('button[data-row]').filter({ hasText: 'plan.txt' });
+    for (const i of [0, 1]) {
+      const words = (await plans.nth(i).getAttribute('data-row'))!.includes(`${path.sep}s${path.sep}`) ? 'The newer plan' : 'The older plan';
+      await plans.nth(i).click();
+      await until(words, async () => (await seen(o)).first === words);
+      assert.equal(await plans.nth(i).getAttribute('aria-current'), 'true');
+      const copy = path.join(o.root, `copy-${i}.txt`);
+      await o.answer(copy);
+      await button(o, 'Save a copy').click();
+      await until('the copy', () => there(copy));
+      assert.equal(await fsp.readFile(copy, 'utf8'), `${words}\n`);
+    }
+
+    await row(o, '.credentials.json').click();
+    await o.page.locator('main').getByRole('heading', { name: 'Login details' }).waitFor();
+    const pad = await pads(o, 'tide-clock');
+    const id = path.basename(path.dirname(pad));
+    for (const file of ['.credentials.json', 'way-out.json']) {
+      const { dev, ino } = await fsp.stat(path.join(pad, file));
+      const ref = { projectId: path.basename(data(o, 'tide-clock')), sessionId: id, area: 'scratchpad', file };
+      const answers = await o.page.evaluate((args) => Promise.all([window.sienna.call('service', 'text', [args.ref, 'start']), window.sienna.call('service', 'follow', [args.ref, args.known])]), { ref, known: { to: 0, size: 0, modified: 0, mark: '', encoding: 'utf-8', id: `${dev}:${ino}` } });
+      assert.deepEqual(answers.map((one) => one.ok && one.value), [null, { state: 'new' }], file);
+    }
+
+    await row(o, 'Saved results').click();
+    await row(o, 'chart.png').click();
+    await until('the picture', () => o.page.locator('main .picture img').evaluate((image: HTMLImageElement) => image.naturalWidth > 0));
+    await o.app.evaluate(({ shell }) => void (shell.showItemInFolder = (file) => void ((globalThis as { shown?: string }).shown = file)));
+    await button(o, 'Show in folder').click();
+    await until('its folder is shown', () => o.app.evaluate(() => (globalThis as { shown?: string }).shown?.endsWith('chart.png') ?? false));
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    const id = path.basename(path.dirname(pad));
+    const short = path.join(path.dirname(path.dirname(path.dirname(pad))), 's', shortScratchpadName(id), 'scratchpad');
+    await fsp.mkdir(path.join(short, 'frames'), { recursive: true });
+    await fsp.writeFile(path.join(short, 'frames', 'last.txt'), 'The last frame\n');
+    await fsp.writeFile(path.join(short, 'plan.txt'), 'The newer plan\n');
+    await fsp.writeFile(path.join(pad, 'plan.txt'), 'The older plan\n');
+    await fsp.writeFile(path.join(pad, '.credentials.json'), '{"accessToken":"not for the screen"}\n');
+    await fsp.symlink(path.join(sample.configDir, '.credentials.json'), path.join(pad, 'way-out.json'));
+    const projects = path.join(sample.configDir, 'projects');
+    await fsp.copyFile(path.join(pad, 'drift-by-hour.png'), path.join(projects, path.basename(path.dirname(path.dirname(pad))), id, 'tool-results', 'chart.png'));
+    await fsp.rename(projects, path.join(sample.root, 'elsewhere'));
+    await fsp.symlink(path.join(sample.root, 'elsewhere'), projects, 'junction');
+  } }],
+  ['a damaged conversation is read once, and a deleted one leaves the list', async (o) => {
+    const look = () => o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const damaged = await talkOf(o);
+    await o.page.evaluate(() => {
+      const page = globalThis as { told?: number };
+      page.told = 0;
+      window.sienna.on('indexed', () => void page.told!++);
+    });
+    const told = () => o.page.evaluate(() => (globalThis as { told?: number }).told ?? 0);
+    await fsp.appendFile(damaged, '{"type":"user","message":{"role":"user","content":"cut off he');
+    await look();
+    await o.page.waitForTimeout(800);
+    assert.ok((await told()) < 12, `read ${await told()} times`);
+
+    await nav(o, /^Conversations/).click();
+    const rows = o.page.getByLabel('Results').locator('[data-row]');
+    const before = await rows.count();
+    const { dir } = path.parse(damaged);
+    const other = (await fsp.readdir(dir)).find((one) => one.endsWith('.jsonl') && one !== path.basename(damaged))!;
+    await fsp.rm(path.join(dir, other));
+    await o.page.getByLabel('Results').locator(`[data-row$="${other}"]`).click();
+    await o.page.locator('main').getByText('That conversation is no longer there.').waitFor();
+    await look();
+    await until('it left the list', async () => (await rows.count()) === before - 1);
+  }],
+  ['an open conversation grows while Claude works in it', async (o) => {
+    await search(o).fill('Fix the spring tide drift');
+    await o.page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).first().click();
+    await heading(o, 'Fix the spring tide drift').waitFor();
+    const said = { type: 'user', uuid: 'said-now', timestamp: new Date().toISOString(), message: { role: 'user', content: 'And what does the moon do?' } };
+    await fsp.appendFile(await talkOf(o), `${JSON.stringify(said)}\n`);
+    await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await until('the new message', async () => (await o.page.locator('main article').textContent())?.includes('And what does the moon do?') ?? false);
+  }],
+];
+
+/** The transcript of "Fix the spring tide drift". */
+async function talkOf(o: Opened): Promise<string> {
+  const session = path.basename(path.dirname(await pads(o, 'tide-clock')));
+  return path.join(data(o, 'tide-clock'), `${session}.jsonl`);
+}

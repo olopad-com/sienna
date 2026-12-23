@@ -18,4 +18,5 @@ const reach = <T extends object>(side: 'service' | 'host'): T =>
 export const service = reach<Service>('service');
 export const host = reach<Host>('host');
 export const on: Bridge['on'] = (event, listener) => window.sienna.on(event, listener);
-export const fileUrl = (path: string): string => `sienna://file/?path=${encodeURIComponent(path)}`;
+/** The date keeps a picture that was made again from showing its old self. */
+export const fileUrl = (path: string, modified?: number): string => `sienna://file/?path=${encodeURIComponent(path)}${modified ? `&at=${Math.round(modified)}` : ''}`;

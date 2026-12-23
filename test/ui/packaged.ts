@@ -37,7 +37,7 @@ try {
   page.setDefaultTimeout(8000);
   await page.getByRole('heading', { name: 'tide-clock', level: 1 }).waitFor();
   await page.getByLabel('Search', { exact: true }).fill('harbour office');
-  await page.getByText('7 results in 2 projects').waitFor();
+  await page.getByText(/^[78] results in 2 projects/).waitFor(); // The last one is a file, and those are counted a moment later.
   await page.getByRole('button', { name: 'Sienna', exact: true }).click();
   const title = await page.locator('main h1').textContent();
   assert.match(title ?? '', /^Sienna \d/);

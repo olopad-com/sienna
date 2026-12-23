@@ -11,6 +11,8 @@ What Sienna relies on, and how each point was checked. Tested in December 2026 w
 | What a conversation needs to resume | `~/.claude/projects/<project>/<session id>/`, `~/.claude/file-history/<session id>/` |
 | MCP servers, allowed tools, trust | `~/.claude.json`, under `projects`, by full folder path |
 | Scratchpad | `<temp>/<project>/<session id>/scratchpad/` or `<temp>/s/<number>/scratchpad/` |
+| Output of background commands and agents | `<temp>/<project>/<session id>/tasks/*.output`; that of an agent is a link to its own conversation |
+| Long answers of tools, saved as files | `~/.claude/projects/<project>/<session id>/tool-results/` |
 | Sessions open right now | `~/.claude/sessions/*.json` |
 
 `CLAUDE_CONFIG_DIR` replaces `~/.claude`, and `.claude.json` then lives inside it. `<temp>` is `/tmp/claude-<user id>` on Linux, `/private/tmp/claude-<user id>` on macOS and `%TEMP%\claude` on Windows; `CLAUDE_CODE_TMPDIR` changes it.

@@ -2,15 +2,16 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { findLocations } from '../core/paths.ts';
+import { allowed, findLocations } from '../core/paths.ts';
 import type { Answer, Host } from '../shared/api.ts';
-import { allowed, announce, serve } from './files.ts';
+import { isSecret } from '../shared/secrets.ts';
+import { announce, serve } from './files.ts';
 import { DOWNLOADS, findUpdate, readStored, store } from './update.ts';
 
 const HERE = __dirname;
 const GROUND = '#0B0D10';
 const locations = findLocations();
-const roots = [locations.configDir, ...locations.tempRoots];
+const roots = [locations.configDir, locations.projectsDir, ...locations.tempRoots];
 let window: BrowserWindow | null = null;
 
 announce();
@@ -66,6 +67,8 @@ const choose = async (options: OpenDialogOptions): Promise<string | null> => {
   return canceled ? null : (filePaths[0] ?? null);
 };
 const FILTERS = { backup: [{ name: 'Sienna backup', extensions: ['sienna'] }], markdown: [{ name: 'Markdown', extensions: ['md'] }], any: [] };
+/** Kinds that are looked at. Anything that some system would run instead stays out, scripts above all. */
+const OPENS = /\.(html?|svg|png|jpe?g|gif|webp|avif|bmp|pdf|mp4|m4v|mov|webm|ogv|avi|mkv|wmv|mp3|wav|ogg|oga|opus|m4a|aac|flac|txt|log|md|csv|tsv|json|xml|docx|xlsx|pptx|odt|ods|odp)$/i;
 /** Backups and exports the person saved in this run, so that "Show" works for them. */
 const saved = new Set<string>();
 
@@ -96,7 +99,7 @@ const host: Host = {
     const real = allowed(file, roots);
     if (!real) throw new Error('That file is no longer there.');
     const to = await host.saveAs(path.basename(file), 'any');
-    if (to) await fsp.cp(real, to, { recursive: true });
+    if (to) await fsp.cp(real, to, { recursive: true, verbatimSymlinks: true, filter: (one) => !isSecret(one) });
     return to;
   },
   async show(file) {
@@ -112,6 +115,13 @@ const host: Host = {
     if (!path.isAbsolute(folder) || !(await fsp.stat(folder).then((stat) => stat.isDirectory(), () => false))) throw new Error(`${folder} is no longer there.`);
     if (process.platform === 'darwin' && path.extname(folder)) return shell.showItemInFolder(folder);
     const error = await shell.openPath(folder);
+    if (error) throw new Error(error);
+  },
+  async openFile(file) {
+    const real = allowed(file, roots);
+    if (!real) throw new Error('That file is no longer there.');
+    if (!OPENS.test(real)) throw new Error('Sienna doesn’t open this kind of file, because it could run. Save a copy instead.');
+    const error = await shell.openPath(real);
     if (error) throw new Error(error);
   },
   async openLink(url) {
@@ -174,6 +184,9 @@ function openWindow(): void {
   page.setWindowOpenHandler(() => ({ action: 'deny' }));
   page.on('will-navigate', (event) => event.preventDefault());
   page.on('will-attach-webview', (event) => event.preventDefault());
+  page.on('before-input-event', (_event, { type, key, control, alt, shift, meta }) => {
+    if (type === 'keyDown' && key === 'Escape' && !(control || alt || shift || meta)) page.send('event:escape', null);
+  });
   void window.loadURL('sienna://app/');
 }
 

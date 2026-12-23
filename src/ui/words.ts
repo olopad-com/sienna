@@ -18,6 +18,30 @@ export function when(time: number): string {
 export const fullDate = (time: number): string => (time ? `${DATE_YEAR.format(time)}, ${TIME.format(time)}` : '');
 export const dateOnly = (time: number): string => DATE_YEAR.format(time);
 
+const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long' });
+const MONTH_YEAR = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
+/** The heading something of that date goes under: "Today", "This week", "Earlier in March", "February", "March 2025". */
+export function period(time: number, now = Date.now()): string {
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / day);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return 'This week';
+  const [then, today] = [new Date(time), new Date(now)];
+  if (then.getFullYear() !== today.getFullYear()) return MONTH_YEAR.format(time);
+  return then.getMonth() === today.getMonth() ? `Earlier in ${MONTH.format(time)}` : MONTH.format(time);
+}
+/** Puts things that are in order of time under such headings. */
+export function byPeriod<T>(list: T[], timeOf: (one: T) => number): { name: string; rows: T[] }[] {
+  const groups: { name: string; rows: T[] }[] = [];
+  for (const one of list) {
+    const name = period(timeOf(one));
+    const last = groups.at(-1);
+    if (last?.name === name) last.rows.push(one);
+    else groups.push({ name, rows: [one] });
+  }
+  return groups;
+}
+
 /** `~/code/app` instead of `/home/anna/code/app`. */
 export const tidy = (folder: string, home: string): string =>
   home && (folder === home || folder.startsWith(`${home}/`) || folder.startsWith(`${home}\\`)) ? `~${folder.slice(home.length)}` : folder;
@@ -30,8 +54,6 @@ export function labels(projects: Project[]): Map<string, string> {
   for (const { name } of projects) times.set(name, (times.get(name) ?? 0) + 1);
   return new Map(projects.map((one) => [one.id, (times.get(one.name) ?? 0) > 1 && one.folder ? one.folder.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : one.name]));
 }
-
-export const TYPE_NAMES: Record<string, string> = { user: 'About you', feedback: 'How to work', project: 'About the project', reference: 'Where to look', index: 'The list Claude reads first' };
 
 /** Which parts of two paths differ, by whole folder names. */
 export function compare(from: string, to: string): { start: string; from: string; to: string; endFrom: string; endTo: string } {

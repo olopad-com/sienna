@@ -25,6 +25,7 @@ import type { Change, Journal } from './journal.ts';
 import type { ClaudeLibrary } from './library.ts';
 import { folderName, memoryRoot, SESSION_ID, shortScratchpadName } from './paths.ts';
 import { count, formatBytes } from '../shared/format.ts';
+import { isSecret } from '../shared/secrets.ts';
 import type { BackupManifest, BackupOptions, BackupProject, BackupSizes, Outcome, Progress, RestoredProject, RestorePreview, RestoreRequest } from './types.ts';
 import { randomUUID } from 'node:crypto';
 
@@ -56,7 +57,7 @@ async function gather(library: ClaudeLibrary, options: BackupOptions): Promise<{
     const found = await walk(folder, { bundle: options_.bundle ?? false });
     const total = { files: 0, bytes: 0 };
     for (const one of found.files) {
-      if (options_.skip?.(one.file)) continue;
+      if (isSecret(one.file) || options_.skip?.(one.file)) continue;
       if (one.link !== null) {
         const link = { file: `${prefix}/${one.file}`, target: one.link.replaceAll('\\', '/').replace(/^(\.\/+)+/, '') };
         if (staysInside(link)) links.push(link);
@@ -75,7 +76,7 @@ async function gather(library: ClaudeLibrary, options: BackupOptions): Promise<{
   const follow = async (link: string, name: string): Promise<boolean> => {
     const real = await fsp.realpath(link).catch(() => null);
     const stat = real && (await fsp.stat(real));
-    if (!real || !stat) return false;
+    if (!real || !stat || isSecret(real)) return false;
     if (stat.isDirectory()) await addFolder(real, name, 'personal', { bundle: true });
     else if (stat.isFile()) files.push({ name, path: real, bytes: stat.size, modified: stat.mtimeMs, mode: stat.mode, part: 'personal' });
     return true;
@@ -136,7 +137,7 @@ export async function backupSizes(library: ClaudeLibrary, options: BackupOptions
   const { scope } = options;
   for (const id of scope.kind === 'everything' ? library.projects.map((one) => one.id) : [scope.projectId]) {
     for (const file of await library.files(id)) {
-      if (scope.kind === 'session' && file.sessionId !== scope.sessionId) continue;
+      if (isSecret(file.file) || (scope.kind === 'session' && file.sessionId !== scope.sessionId)) continue;
       const size = sizes[file.bundle ? 'dependencies' : 'scratchpads'];
       size.files += file.bundle?.files ?? 1;
       size.bytes += file.bytes;

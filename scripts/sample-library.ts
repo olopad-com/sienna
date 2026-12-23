@@ -9,6 +9,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { folderName, shortScratchpadName } from '../src/core/paths.ts';
+import { bell, chartOf, clockFace, displayLog, drift as driftPicture, hall, hour, phone, tideChart } from './sample-pictures.ts';
 
 export interface Sample {
   root: string;
@@ -19,7 +20,8 @@ export interface Sample {
   env: Record<string, string>;
 }
 
-type Turn = [who: 'you' | 'claude' | 'tool', text: string, result?: string];
+/** `task` is what the step ran in the background; `saved` the file its long answer went to. */
+type Turn = [who: 'you' | 'claude' | 'tool', text: string, result?: string, more?: { task?: string; saved?: string; failed?: boolean }];
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-03-14T16:20:00Z');
@@ -34,22 +36,21 @@ function transcript(sessionId: string, cwd: string, title: string, at: number, t
     lines.push({ parentUuid, isSidechain: false, ...record, uuid, timestamp: new Date(at + step++ * 45_000).toISOString(), cwd, sessionId, version: '2.1.355', gitBranch: 'main' });
     parentUuid = uuid;
   };
-  for (const [who, text, result] of turns) {
+  for (const [who, text, result, more = {}] of turns) {
     if (who === 'you') add({ type: 'user', message: { role: 'user', content: text } });
     else if (who === 'claude') add({ type: 'assistant', message: { id: `msg_${step}`, role: 'assistant', content: [{ type: 'text', text }] } });
     else {
-      const [name = '', description = '', file = ''] = text.split('|');
+      const [name = '', description = '', what = ''] = text.split('|');
+      const input = name === 'Bash' ? { command: what || description, description } : { file_path: path.join(cwd, what) };
       const id = `toolu_${sessionId.slice(0, 8)}_${step}`;
-      add({ type: 'assistant', message: { id: `msg_${step}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input: file ? { file_path: path.join(cwd, file) } : { command: description, description } }] } });
-      add({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result ?? '' }] } });
+      add({ type: 'assistant', message: { id: `msg_${step}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      const answer = more.saved ? `Output too large (61 KB). Full output saved to: ${path.join(path.dirname(cwd), sessionId, 'tool-results', more.saved)}\n\nPreview:\n${result ?? ''}` : (result ?? '');
+      add({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer, ...(more.failed ? { is_error: true } : {}) }] }, ...(more.task ? { toolUseResult: { stdout: '', stderr: '', backgroundTaskId: more.task } } : {}) });
     }
   }
   lines.push({ type: 'ai-title', aiTitle: title, sessionId }, { type: 'bridge-session', sessionId, bridgeSessionId: `session_${sessionId.slice(0, 8)}`, lastSequenceNum: 3 });
   return `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`;
 }
-
-const tideChart = (hue: string, label: string): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600"><rect width="960" height="600" fill="#10202b"/><g stroke="#23404f" stroke-width="2">${[120, 220, 320, 420, 520].map((y) => `<path d="M60 ${y}H900"/>`).join('')}</g><path d="M60 420C130 420 150 150 230 150S330 470 410 470 510 130 600 130 700 450 780 450 860 300 900 260V560H60Z" fill="${hue}" opacity=".22"/><path d="M60 420C130 420 150 150 230 150S330 470 410 470 510 130 600 130 700 450 780 450 860 300 900 260" fill="none" stroke="${hue}" stroke-width="7"/><circle cx="600" cy="130" r="13" fill="#fff"/><g fill="#d7e4ea" font-family="sans-serif"><text x="60" y="70" font-size="34" font-weight="700">${label}</text><text x="622" y="126" font-size="26">5.4 m at 13:52</text></g></svg>`;
-const clockFace = (ground: string, ink: string): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600"><rect width="960" height="600" fill="${ground}"/><circle cx="480" cy="300" r="230" fill="none" stroke="${ink}" stroke-width="10"/>${Array.from({ length: 12 }, (_, i) => `<path d="M480 90v${i % 3 ? 22 : 44}" stroke="${ink}" stroke-width="${i % 3 ? 6 : 12}" transform="rotate(${i * 30} 480 300)"/>`).join('')}<path d="M480 300 380 190M480 300l130-70" stroke="${ink}" stroke-width="14" stroke-linecap="round"/><path d="M270 360q35-34 70 0t70 0 70 0 70 0 70 0 70 0" fill="none" stroke="#d97757" stroke-width="12"/></svg>`;
 
 const note = (name: string, description: string, type: string, body: string): string => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: ${type}\n---\n\n${body}\n`;
 
@@ -59,7 +60,7 @@ export async function makeSample(root: string): Promise<Sample> {
   const temp = path.join(root, 'temp');
   const code = (name: string): string => path.join(home, 'code', name);
   const tempRoot = path.join(temp, process.getuid ? `claude-${process.getuid()}` : 'claude');
-  const write = async (file: string, content: string, at = NOW): Promise<void> => {
+  const write = async (file: string, content: string | Buffer, at = NOW): Promise<void> => {
     await fsp.mkdir(path.dirname(file), { recursive: true });
     await fsp.writeFile(file, content);
     await fsp.utimes(file, new Date(at), new Date(at));
@@ -75,7 +76,7 @@ export async function makeSample(root: string): Promise<Sample> {
     await write(path.join(project(folder), `${id}.jsonl`), transcript(id, folder, title, at, turns), at + 3_000_000);
     return id;
   };
-  const scratch = (folder: string, id: string, file: string, content: string, at = NOW): Promise<void> => write(path.join(tempRoot, folderName(folder), id, 'scratchpad', file), content, at);
+  const scratch = (folder: string, id: string, file: string, content: string | Buffer, at = NOW): Promise<void> => write(path.join(tempRoot, folderName(folder), id, 'scratchpad', file), content, at);
 
   // The renamed project: its folder is now called harbour-clock.
   const tide = code('tide-clock');
@@ -91,10 +92,13 @@ export async function makeSample(root: string): Promise<Sample> {
     ['you', 'The clock was 8 minutes late this morning. Can you find out why?'],
     ['claude', 'I’ll compare what the clock showed with the published tables for the same day.'],
     ['tool', 'Read|Read the importer|src/import.ts', 'export async function importTides(year: number) {\n  return fetchTides(year);\n}'],
-    ['tool', 'Bash|Compare both sources for 9 March', 'high tide   api 13:50   harbour office 13:58\nlow tide    api 20:10   harbour office 20:09'],
+    ['tool', 'Bash|Compare both sources for 9 March|node check/compare.mjs --day 2026-03-09 --sources api,harbour-office', 'high tide   api 13:50   harbour office 13:58\nlow tide    api 20:10   harbour office 20:09'],
     ['claude', 'Found it. The public API **rounds to 10 minutes**, so I compared it with the harbour office CSV:\n\n| | API | Harbour office |\n| --- | --- | --- |\n| High tide | 13:50 | 13:58 |\n| Low tide | 20:10 | 20:09 |\n\nThe error only shows at spring tide, when the curve is steepest. I suggest importing the CSV and keeping the API as a fallback.'],
     ['you', 'Do that, and draw me both curves so I can show Marta.'],
     ['tool', 'Write|Save the chart|chart.svg', 'Saved'],
+    ['tool', 'Bash|Download the tables of the harbour office|curl -s https://harbour-office.example/tides/2026.csv | head -400', 'date,high,low', { saved: 'b4tables1.txt' }],
+    ['tool', 'Bash|Check the drawing|npx svg-lint chart.svg', 'chart.svg:1: no title for screen readers', { failed: true }],
+    ['tool', 'Bash|Watch the display for an hour|timeout 3600 node src/display.ts --log', 'Command running in background with ID: bw7display', { task: 'bw7display' }],
     ['claude', 'Done. The importer reads the CSV first, and the chart with both curves is in the scratchpad.'],
   ]);
   await talk(tide, 'import-year', 'Import a year of tide tables', 5, [
@@ -110,6 +114,16 @@ export async function makeSample(root: string): Promise<Sample> {
   await scratch(tide, drift, 'compare.csv', 'time,api,harbour_office\n13:50,5.38,5.31\n13:58,5.38,5.41\n14:06,5.36,5.38\n', NOW - DAY - 240_000);
   await scratch(tide, drift, 'notes-for-marta.md', '# Before and after\n\nThe clock now follows the harbour office tables. The difference at spring tide went from **8 minutes** to under **one**.\n', NOW - DAY - 300_000);
   await scratch(tide, drift, 'check/node_modules/left-pad/index.js', 'module.exports = 1;\n', NOW - DAY);
+  await scratch(tide, drift, 'check/drift.ts', `import { readFile } from 'node:fs/promises';\n\n/** Minutes between what the clock shows and what the harbour office says. */\nexport async function drift(day: string): Promise<number> {\n  const rows = (await readFile(\`data/\${day}.csv\`, 'utf8')).split('\\n').slice(1);\n  const [shown = 0, real = 0] = rows.map((row) => Number(row.split(',')[1]));\n  if (Number.isNaN(shown)) throw new Error(\`No tide on \${day}\`); // The file is empty on 29 February.\n  return Math.abs(shown - real);\n}\n`, NOW - DAY - 30_000);
+  await scratch(tide, drift, 'check/result.json', '{\n  "day": "2026-03-09",\n  "drift": 8,\n  "passed": false\n}\n', NOW - DAY - 20_000);
+  for (let i = 0; i < 24; i++) await scratch(tide, drift, `frames/hour-${String(i).padStart(2, '0')}.svg`, hour(i), NOW - DAY - 900_000 + i * 1000);
+  await scratch(tide, drift, 'hall-display.svg', hall, NOW - DAY - 200_000);
+  await scratch(tide, drift, 'phone.svg', phone, NOW - DAY - 210_000);
+  await scratch(tide, drift, 'drift-by-hour.png', driftPicture(), NOW - DAY - 220_000);
+  await scratch(tide, drift, 'tide-bell.wav', bell(), NOW - DAY - 230_000);
+  await scratch(tide, drift, 'a-day.webm', await fsp.readFile(new URL('./sample-day.webm', import.meta.url)), NOW - DAY - 235_000);
+  await write(path.join(tempRoot, folderName(tide), drift, 'tasks', 'bw7display.output'), displayLog(1200, NOW - DAY - 8_400_000), NOW - DAY + 60_000);
+  await write(path.join(project(tide), drift, 'tool-results', 'b4tables1.txt'), `date,high,low\n${Array.from({ length: 365 }, (_, i) => `2026-${String(1 + Math.floor(i / 31)).padStart(2, '0')}-${String(1 + (i % 31)).padStart(2, '0')},05:${String(i % 60).padStart(2, '0')},11:${String((i * 7) % 60).padStart(2, '0')}`).join('\n')}\n`, NOW - DAY);
   for (const file of ['src/import.ts', 'data/2026.csv', 'chart.svg', 'package.json']) await write(path.join(code('harbour-clock'), file), '\n');
   // Folders below a project are filed on their own.
   await talk(path.join(tide, 'kiosk'), 'kiosk', 'Lock the kiosk browser', 11, [['you', 'Visitors keep closing the browser.'], ['claude', 'Kiosk mode is on, and the close shortcut is disabled.']]);
@@ -122,11 +136,12 @@ export async function makeSample(root: string): Promise<Sample> {
     ['plain-labels.md', 'Labels in plain words', 'Say “shallow at low tide”, not “drying height”', 'feedback', 'Most visitors are not sailors.', 10],
   ]);
   const moorings = await talk(harbour, 'moorings', 'Map the old moorings', 0, [['you', 'Add the moorings from the 1962 scan.'], ['claude', 'I matched the scan sent by the harbour office to today’s coordinates. 31 of 34 moorings are placed, three need your eye.']]);
-  await write(path.join(tempRoot, 's', shortScratchpadName(moorings), 'scratchpad', 'moorings-1962.svg'), tideChart('#8fbf7f', 'Moorings, matched'), NOW - 7_200_000);
+  await write(path.join(tempRoot, 's', shortScratchpadName(moorings), 'scratchpad', 'moorings-1962.svg'), chartOf('#d9cfb4', '#b9a77c', 31), NOW - 7_200_000);
+  await write(path.join(tempRoot, 's', shortScratchpadName(moorings), 'scratchpad', 'moorings-today.svg'), chartOf('#2c6173', '#e7e0cf', 34), NOW - 7_150_000);
   await write(path.join(tempRoot, 's', shortScratchpadName(moorings), 'scratchpad', 'unplaced.json'), '[\n  { "id": 7, "reason": "outside the chart" },\n  { "id": 19, "reason": "two candidates" }\n]\n', NOW - 7_100_000);
 
   const orchard = path.join(home, 'work', 'orchard-api');
-  await memory(orchard, [['harvest-week.md', 'No releases in harvest week', 'The pickers use it from 5:00', 'project', 'Harvest is the last week of September.', 3], ['units.md', 'Weights are in kilograms, always', 'The old export used crates', 'project', 'One crate is 18 kg.', 14]]);
+  await memory(orchard, [['harvest-week.md', 'No releases in harvest week', 'The pickers use it from 5:00', 'project', 'Harvest is the last week of September.', 3], ['units.md', 'Weights are in kilograms, always', 'The old export used crates', 'feedback', 'One crate is 18 kg.', 14]]);
   await talk(orchard, 'crates', 'Replace crates with kilograms', 3, [['you', 'Finish the unit change.'], ['claude', 'Every endpoint now returns kilograms. The crate field is gone from the schema.']]);
 
   const app = code('field-app');
@@ -136,11 +151,11 @@ export async function makeSample(root: string): Promise<Sample> {
   await fsp.mkdir(project(notes), { recursive: true });
   await fsp.symlink(path.join(project(app), 'memory'), path.join(project(notes), 'memory'), process.platform === 'win32' ? 'junction' : 'dir');
 
-  const small: [string, string, string, number][] = [
-    ['paper-boats', 'Fold steps as pictures', 'Children can’t read yet', 7], ['night-bus', 'Times after midnight belong to the day before', 'The timetable says so', 35], ['postcards', 'Print at 300 dpi', 'The shop rejects less', 60],
+  const small: [string, string, string, number, string?][] = [
+    ['paper-boats', 'Fold steps as pictures', 'Children can’t read yet', 7], ['night-bus', 'Times after midnight belong to the day before', 'The timetable says so', 35], ['postcards', 'Anna prints at home, on A4', 'The printer leaves a white border of 4 mm', 60, 'user'],
   ];
-  for (const [name, title, hook, ago] of small) {
-    await memory(code(name), [[`${name}.md`, title, hook, 'project', `${hook}.`, ago]]);
+  for (const [name, title, hook, ago, type = 'project'] of small) {
+    await memory(code(name), [[`${name}.md`, title, hook, type, `${hook}.`, ago]]);
     await talk(code(name), name, `Start ${name.replace('-', ' ')}`, ago, [['you', `Let’s start ${name.replace('-', ' ')}.`], ['claude', 'The first version is running.']]);
   }
   for (const folder of [harbour, orchard, app, notes, ...small.map(([name]) => code(name))]) await fsp.mkdir(folder, { recursive: true });

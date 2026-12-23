@@ -27,12 +27,26 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      # Each check runs also when one before it failed: one run then says all there is to say.
       - run: npm run check
       - run: npm test
+        if: ${{ !cancelled() }}
       - run: npm run test:electron
+        if: ${{ !cancelled() }}
       - run: npm run test:cuts
+        if: ${{ !cancelled() }}
       - run: npm run build
+        if: ${{ !cancelled() }}
       - run: npm run test:ui
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: failed-${{ matrix.os }}
+          path: .impeccable/review/failed-*.png
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 3
       - run: npx electron-builder ${{ matrix.flags }} --publish never
       # Starts what was packaged (on Windows, the program inside the one-file .exe).
       - run: npx tsx test/ui/packaged.ts ${{ matrix.package }}

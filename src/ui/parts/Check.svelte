@@ -18,6 +18,7 @@
   label:has(:disabled) { cursor: default; }
   input { position: absolute; opacity: 0; width: 20px; height: 20px; margin: 0; }
   .box { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 6px; background: var(--rule); color: transparent; transition: background 0.16s var(--ease); }
+  input:not(:checked):not(:disabled) + .box { box-shadow: inset 0 0 0 1.5px var(--off); }
   input:checked + .box { background: var(--accent); color: var(--on-accent); }
   input:checked:disabled + .box { background: var(--rule); color: var(--soft); }
   input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -25,4 +26,5 @@
   .name { font-weight: 500; }
   .off { color: var(--off); }
   .end { padding-top: 1px; text-align: right; }
+  @media (forced-colors: active) { .box { border: 1px solid ButtonText; } input:not(:checked) + .box :global(svg) { visibility: hidden; } }
 </style>

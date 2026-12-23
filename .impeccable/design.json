@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-23T14:56:09Z",
+  "generatedAt": "2026-12-23T22:09:44Z",
   "title": "Design System: Sienna",
   "extensions": {
     "colorMeta": {
@@ -52,29 +52,29 @@
       "chosen": {
         "role": "primary",
         "displayName": "Clay Shadow",
-        "canonical": "#33211b",
+        "canonical": "#43291f",
         "tonalRamp": [
-          "oklch(15% 0.010 39)",
-          "oklch(26% 0.016 39)",
-          "oklch(38% 0.022 39)",
-          "oklch(49% 0.027 39)",
-          "oklch(61% 0.027 39)",
-          "oklch(72% 0.022 39)",
-          "oklch(84% 0.016 39)",
-          "oklch(95% 0.010 39)"
+          "oklch(15% 0.014 42)",
+          "oklch(26% 0.022 42)",
+          "oklch(38% 0.031 42)",
+          "oklch(49% 0.039 42)",
+          "oklch(61% 0.039 42)",
+          "oklch(72% 0.031 42)",
+          "oklch(84% 0.022 42)",
+          "oklch(95% 0.014 42)"
         ]
       },
       "chosen-soft": {
         "role": "primary",
         "displayName": "Clay Dust",
-        "canonical": "#d3b5a9",
+        "canonical": "#e2c4b8",
         "tonalRamp": [
           "oklch(15% 0.013 43)",
           "oklch(26% 0.020 43)",
-          "oklch(38% 0.028 43)",
-          "oklch(49% 0.035 43)",
-          "oklch(61% 0.035 43)",
-          "oklch(72% 0.028 43)",
+          "oklch(38% 0.027 43)",
+          "oklch(49% 0.034 43)",
+          "oklch(61% 0.034 43)",
+          "oklch(72% 0.027 43)",
           "oklch(84% 0.020 43)",
           "oklch(95% 0.013 43)"
         ]
@@ -82,67 +82,52 @@
       "ground": {
         "role": "neutral",
         "displayName": "Ground",
-        "canonical": "#0b0d10",
+        "canonical": "#08090c",
         "tonalRamp": [
-          "oklch(15% 0.002 258)",
-          "oklch(26% 0.004 258)",
-          "oklch(38% 0.005 258)",
-          "oklch(49% 0.007 258)",
-          "oklch(61% 0.007 258)",
-          "oklch(72% 0.005 258)",
-          "oklch(84% 0.004 258)",
-          "oklch(95% 0.002 258)"
+          "oklch(15% 0.002 270)",
+          "oklch(26% 0.004 270)",
+          "oklch(38% 0.005 270)",
+          "oklch(49% 0.006 270)",
+          "oklch(61% 0.006 270)",
+          "oklch(72% 0.005 270)",
+          "oklch(84% 0.004 270)",
+          "oklch(95% 0.002 270)"
         ]
       },
-      "surface": {
+      "well": {
         "role": "neutral",
-        "displayName": "Surface",
-        "canonical": "#121519",
+        "displayName": "Well",
+        "canonical": "#0c0f13",
         "tonalRamp": [
           "oklch(15% 0.003 256)",
           "oklch(26% 0.005 256)",
           "oklch(38% 0.007 256)",
-          "oklch(49% 0.008 256)",
-          "oklch(61% 0.008 256)",
+          "oklch(49% 0.009 256)",
+          "oklch(61% 0.009 256)",
           "oklch(72% 0.007 256)",
           "oklch(84% 0.005 256)",
           "oklch(95% 0.003 256)"
         ]
       },
-      "raised": {
+      "surface": {
         "role": "neutral",
-        "displayName": "Raised",
-        "canonical": "#191d22",
+        "displayName": "Surface",
+        "canonical": "#12161b",
         "tonalRamp": [
           "oklch(15% 0.004 254)",
           "oklch(26% 0.006 254)",
           "oklch(38% 0.008 254)",
-          "oklch(49% 0.010 254)",
-          "oklch(61% 0.010 254)",
+          "oklch(49% 0.011 254)",
+          "oklch(61% 0.011 254)",
           "oklch(72% 0.008 254)",
           "oklch(84% 0.006 254)",
           "oklch(95% 0.004 254)"
         ]
       },
-      "hover": {
+      "page": {
         "role": "neutral",
-        "displayName": "Hover",
-        "canonical": "#21262c",
-        "tonalRamp": [
-          "oklch(15% 0.004 253)",
-          "oklch(26% 0.007 253)",
-          "oklch(38% 0.010 253)",
-          "oklch(49% 0.012 253)",
-          "oklch(61% 0.012 253)",
-          "oklch(72% 0.010 253)",
-          "oklch(84% 0.007 253)",
-          "oklch(95% 0.004 253)"
-        ]
-      },
-      "rule": {
-        "role": "neutral",
-        "displayName": "Rule",
-        "canonical": "#2b3138",
+        "displayName": "Page",
+        "canonical": "#1f252c",
         "tonalRamp": [
           "oklch(15% 0.005 252)",
           "oklch(26% 0.008 252)",
@@ -154,10 +139,55 @@
           "oklch(95% 0.005 252)"
         ]
       },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#2b323b",
+        "tonalRamp": [
+          "oklch(15% 0.006 255)",
+          "oklch(26% 0.010 255)",
+          "oklch(38% 0.013 255)",
+          "oklch(49% 0.017 255)",
+          "oklch(61% 0.017 255)",
+          "oklch(72% 0.013 255)",
+          "oklch(84% 0.010 255)",
+          "oklch(95% 0.006 255)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover",
+        "canonical": "#363f49",
+        "tonalRamp": [
+          "oklch(15% 0.007 251)",
+          "oklch(26% 0.011 251)",
+          "oklch(38% 0.015 251)",
+          "oklch(49% 0.019 251)",
+          "oklch(61% 0.019 251)",
+          "oklch(72% 0.015 251)",
+          "oklch(84% 0.011 251)",
+          "oklch(95% 0.007 251)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#424c57",
+        "tonalRamp": [
+          "oklch(15% 0.008 251)",
+          "oklch(26% 0.012 251)",
+          "oklch(38% 0.016 251)",
+          "oklch(49% 0.020 251)",
+          "oklch(61% 0.020 251)",
+          "oklch(72% 0.016 251)",
+          "oklch(84% 0.012 251)",
+          "oklch(95% 0.008 251)"
+        ]
+      },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
-        "canonical": "#eef1f3",
+        "canonical": "#f1f4f6",
         "tonalRamp": [
           "oklch(15% 0.001 236)",
           "oklch(26% 0.002 236)",
@@ -169,69 +199,99 @@
           "oklch(95% 0.001 236)"
         ]
       },
+      "ink-reading": {
+        "role": "neutral",
+        "displayName": "Reading Ink",
+        "canonical": "#dce1e6",
+        "tonalRamp": [
+          "oklch(15% 0.003 248)",
+          "oklch(26% 0.005 248)",
+          "oklch(38% 0.006 248)",
+          "oklch(49% 0.008 248)",
+          "oklch(61% 0.008 248)",
+          "oklch(72% 0.006 248)",
+          "oklch(84% 0.005 248)",
+          "oklch(95% 0.003 248)"
+        ]
+      },
       "ink-soft": {
         "role": "neutral",
         "displayName": "Soft Ink",
-        "canonical": "#a7afb6",
+        "canonical": "#b6bec6",
         "tonalRamp": [
-          "oklch(15% 0.005 244)",
-          "oklch(26% 0.007 244)",
-          "oklch(38% 0.010 244)",
-          "oklch(49% 0.012 244)",
-          "oklch(61% 0.012 244)",
-          "oklch(72% 0.010 244)",
-          "oklch(84% 0.007 244)",
-          "oklch(95% 0.005 244)"
+          "oklch(15% 0.005 248)",
+          "oklch(26% 0.008 248)",
+          "oklch(38% 0.010 248)",
+          "oklch(49% 0.013 248)",
+          "oklch(61% 0.013 248)",
+          "oklch(72% 0.010 248)",
+          "oklch(84% 0.008 248)",
+          "oklch(95% 0.005 248)"
         ]
       },
       "ink-muted": {
         "role": "neutral",
         "displayName": "Muted Ink",
-        "canonical": "#8d959d",
+        "canonical": "#9aa3ac",
         "tonalRamp": [
-          "oklch(15% 0.005 248)",
-          "oklch(26% 0.008 248)",
-          "oklch(38% 0.011 248)",
-          "oklch(49% 0.014 248)",
-          "oklch(61% 0.014 248)",
-          "oklch(72% 0.011 248)",
-          "oklch(84% 0.008 248)",
-          "oklch(95% 0.005 248)"
-        ]
-      },
-      "ink-reading": {
-        "role": "neutral",
-        "displayName": "Reading Ink",
-        "canonical": "#d5dade",
-        "tonalRamp": [
-          "oklch(15% 0.003 242)",
-          "oklch(26% 0.004 242)",
-          "oklch(38% 0.006 242)",
-          "oklch(49% 0.007 242)",
-          "oklch(61% 0.007 242)",
-          "oklch(72% 0.006 242)",
-          "oklch(84% 0.004 242)",
-          "oklch(95% 0.003 242)"
+          "oklch(15% 0.006 248)",
+          "oklch(26% 0.009 248)",
+          "oklch(38% 0.012 248)",
+          "oklch(49% 0.015 248)",
+          "oklch(61% 0.015 248)",
+          "oklch(72% 0.012 248)",
+          "oklch(84% 0.009 248)",
+          "oklch(95% 0.006 248)"
         ]
       },
       "ink-off": {
         "role": "neutral",
         "displayName": "Off Ink",
-        "canonical": "#6a727a",
+        "canonical": "#7c858e",
         "tonalRamp": [
-          "oklch(15% 0.005 248)",
-          "oklch(26% 0.008 248)",
-          "oklch(38% 0.011 248)",
-          "oklch(49% 0.014 248)",
-          "oklch(61% 0.014 248)",
-          "oklch(72% 0.011 248)",
-          "oklch(84% 0.008 248)",
-          "oklch(95% 0.005 248)"
+          "oklch(15% 0.006 248)",
+          "oklch(26% 0.009 248)",
+          "oklch(38% 0.012 248)",
+          "oklch(49% 0.016 248)",
+          "oklch(61% 0.016 248)",
+          "oklch(72% 0.012 248)",
+          "oklch(84% 0.009 248)",
+          "oklch(95% 0.006 248)"
         ]
       },
-      "lost": {
+      "live": {
         "role": "state",
-        "displayName": "Lost Amber",
+        "displayName": "Live Green",
+        "canonical": "#4fe08c",
+        "tonalRamp": [
+          "oklch(15% 0.057 154)",
+          "oklch(26% 0.090 154)",
+          "oklch(38% 0.123 154)",
+          "oklch(49% 0.156 154)",
+          "oklch(61% 0.156 154)",
+          "oklch(72% 0.123 154)",
+          "oklch(84% 0.090 154)",
+          "oklch(95% 0.057 154)"
+        ]
+      },
+      "live-deep": {
+        "role": "state",
+        "displayName": "Deep Green",
+        "canonical": "#15302a",
+        "tonalRamp": [
+          "oklch(15% 0.012 177)",
+          "oklch(26% 0.018 177)",
+          "oklch(38% 0.025 177)",
+          "oklch(49% 0.032 177)",
+          "oklch(61% 0.032 177)",
+          "oklch(72% 0.025 177)",
+          "oklch(84% 0.018 177)",
+          "oklch(95% 0.012 177)"
+        ]
+      },
+      "warn": {
+        "role": "state",
+        "displayName": "Amber",
         "canonical": "#f2b95e",
         "tonalRamp": [
           "oklch(15% 0.042 77)",
@@ -242,6 +302,21 @@
           "oklch(72% 0.090 77)",
           "oklch(84% 0.066 77)",
           "oklch(95% 0.042 77)"
+        ]
+      },
+      "warn-deep": {
+        "role": "state",
+        "displayName": "Deep Amber",
+        "canonical": "#2e2512",
+        "tonalRamp": [
+          "oklch(15% 0.011 85)",
+          "oklch(26% 0.018 85)",
+          "oklch(38% 0.024 85)",
+          "oklch(49% 0.031 85)",
+          "oklch(61% 0.031 85)",
+          "oklch(72% 0.024 85)",
+          "oklch(84% 0.018 85)",
+          "oklch(95% 0.011 85)"
         ]
       },
       "danger": {
@@ -277,16 +352,211 @@
       "danger-soft": {
         "role": "state",
         "displayName": "Soft Danger",
-        "canonical": "#ffa3ab",
+        "canonical": "#ff9aa3",
         "tonalRamp": [
-          "oklch(15% 0.037 14)",
-          "oklch(26% 0.057 14)",
-          "oklch(38% 0.078 14)",
-          "oklch(49% 0.099 14)",
-          "oklch(61% 0.099 14)",
-          "oklch(72% 0.078 14)",
-          "oklch(84% 0.057 14)",
-          "oklch(95% 0.037 14)"
+          "oklch(15% 0.040 14)",
+          "oklch(26% 0.063 14)",
+          "oklch(38% 0.087 14)",
+          "oklch(49% 0.110 14)",
+          "oklch(61% 0.110 14)",
+          "oklch(72% 0.087 14)",
+          "oklch(84% 0.063 14)",
+          "oklch(95% 0.040 14)"
+        ]
+      },
+      "danger-deep": {
+        "role": "state",
+        "displayName": "Deep Danger",
+        "canonical": "#3a1d23",
+        "tonalRamp": [
+          "oklch(15% 0.015 7)",
+          "oklch(26% 0.024 7)",
+          "oklch(38% 0.033 7)",
+          "oklch(49% 0.042 7)",
+          "oklch(61% 0.042 7)",
+          "oklch(72% 0.033 7)",
+          "oklch(84% 0.024 7)",
+          "oklch(95% 0.015 7)"
+        ]
+      },
+      "about": {
+        "role": "kind",
+        "displayName": "About the project",
+        "canonical": "#86e0e8",
+        "tonalRamp": [
+          "oklch(15% 0.029 203)",
+          "oklch(26% 0.046 203)",
+          "oklch(38% 0.062 203)",
+          "oklch(49% 0.079 203)",
+          "oklch(61% 0.079 203)",
+          "oklch(72% 0.062 203)",
+          "oklch(84% 0.046 203)",
+          "oklch(95% 0.029 203)"
+        ]
+      },
+      "you": {
+        "role": "kind",
+        "displayName": "About you",
+        "canonical": "#5fb4f5",
+        "tonalRamp": [
+          "oklch(15% 0.042 244)",
+          "oklch(26% 0.066 244)",
+          "oklch(38% 0.090 244)",
+          "oklch(49% 0.113 244)",
+          "oklch(61% 0.113 244)",
+          "oklch(72% 0.090 244)",
+          "oklch(84% 0.066 244)",
+          "oklch(95% 0.042 244)"
+        ]
+      },
+      "how": {
+        "role": "kind",
+        "displayName": "How to work",
+        "canonical": "#d8b2f2",
+        "tonalRamp": [
+          "oklch(15% 0.032 311)",
+          "oklch(26% 0.051 311)",
+          "oklch(38% 0.069 311)",
+          "oklch(49% 0.088 311)",
+          "oklch(61% 0.088 311)",
+          "oklch(72% 0.069 311)",
+          "oklch(84% 0.051 311)",
+          "oklch(95% 0.032 311)"
+        ]
+      },
+      "where": {
+        "role": "kind",
+        "displayName": "Where to look",
+        "canonical": "#d6e2f0",
+        "tonalRamp": [
+          "oklch(15% 0.008 252)",
+          "oklch(26% 0.012 252)",
+          "oklch(38% 0.017 252)",
+          "oklch(49% 0.021 252)",
+          "oklch(61% 0.021 252)",
+          "oklch(72% 0.017 252)",
+          "oklch(84% 0.012 252)",
+          "oklch(95% 0.008 252)"
+        ]
+      },
+      "talk": {
+        "role": "kind",
+        "displayName": "Conversation",
+        "canonical": "#a9bccf",
+        "tonalRamp": [
+          "oklch(15% 0.011 248)",
+          "oklch(26% 0.018 248)",
+          "oklch(38% 0.024 248)",
+          "oklch(49% 0.031 248)",
+          "oklch(61% 0.031 248)",
+          "oklch(72% 0.024 248)",
+          "oklch(84% 0.018 248)",
+          "oklch(95% 0.011 248)"
+        ]
+      },
+      "media": {
+        "role": "kind",
+        "displayName": "Media",
+        "canonical": "#f48dc0",
+        "tonalRamp": [
+          "oklch(15% 0.046 350)",
+          "oklch(26% 0.072 350)",
+          "oklch(38% 0.098 350)",
+          "oklch(49% 0.125 350)",
+          "oklch(61% 0.125 350)",
+          "oklch(72% 0.098 350)",
+          "oklch(84% 0.072 350)",
+          "oklch(95% 0.046 350)"
+        ]
+      },
+      "code": {
+        "role": "kind",
+        "displayName": "Code",
+        "canonical": "#bcd96f",
+        "tonalRamp": [
+          "oklch(15% 0.046 122)",
+          "oklch(26% 0.072 122)",
+          "oklch(38% 0.098 122)",
+          "oklch(49% 0.124 122)",
+          "oklch(61% 0.124 122)",
+          "oklch(72% 0.098 122)",
+          "oklch(84% 0.072 122)",
+          "oklch(95% 0.046 122)"
+        ]
+      },
+      "log": {
+        "role": "kind",
+        "displayName": "Log",
+        "canonical": "#6fb9a8",
+        "tonalRamp": [
+          "oklch(15% 0.026 178)",
+          "oklch(26% 0.041 178)",
+          "oklch(38% 0.056 178)",
+          "oklch(49% 0.071 178)",
+          "oklch(61% 0.071 178)",
+          "oklch(72% 0.056 178)",
+          "oklch(84% 0.041 178)",
+          "oklch(95% 0.026 178)"
+        ]
+      },
+      "data": {
+        "role": "kind",
+        "displayName": "Data",
+        "canonical": "#9793f2",
+        "tonalRamp": [
+          "oklch(15% 0.046 284)",
+          "oklch(26% 0.072 284)",
+          "oklch(38% 0.098 284)",
+          "oklch(49% 0.124 284)",
+          "oklch(61% 0.124 284)",
+          "oklch(72% 0.098 284)",
+          "oklch(84% 0.072 284)",
+          "oklch(95% 0.046 284)"
+        ]
+      },
+      "document": {
+        "role": "kind",
+        "displayName": "Document",
+        "canonical": "#dcd2bb",
+        "tonalRamp": [
+          "oklch(15% 0.011 87)",
+          "oklch(26% 0.017 87)",
+          "oklch(38% 0.023 87)",
+          "oklch(49% 0.030 87)",
+          "oklch(61% 0.030 87)",
+          "oklch(72% 0.023 87)",
+          "oklch(84% 0.017 87)",
+          "oklch(95% 0.011 87)"
+        ]
+      },
+      "folder": {
+        "role": "kind",
+        "displayName": "Folder",
+        "canonical": "#c9a98a",
+        "tonalRamp": [
+          "oklch(15% 0.019 66)",
+          "oklch(26% 0.030 66)",
+          "oklch(38% 0.040 66)",
+          "oklch(49% 0.051 66)",
+          "oklch(61% 0.051 66)",
+          "oklch(72% 0.040 66)",
+          "oklch(84% 0.030 66)",
+          "oklch(95% 0.019 66)"
+        ]
+      },
+      "asleep": {
+        "role": "kind",
+        "displayName": "Packages",
+        "canonical": "#a29688",
+        "tonalRamp": [
+          "oklch(15% 0.008 72)",
+          "oklch(26% 0.013 72)",
+          "oklch(38% 0.018 72)",
+          "oklch(49% 0.022 72)",
+          "oklch(61% 0.022 72)",
+          "oklch(72% 0.018 72)",
+          "oklch(84% 0.013 72)",
+          "oklch(95% 0.008 72)"
         ]
       }
     },
@@ -325,6 +595,11 @@
         "name": "float",
         "value": "0 12px 32px rgb(0 0 0 / 0.45)",
         "purpose": "Dialogs and toasts only."
+      },
+      {
+        "name": "cast",
+        "value": "-18px 0 44px -10px rgb(0 0 0 / 0.75)",
+        "purpose": "The open page over the list beside it."
       }
     ],
     "motion": [
@@ -374,7 +649,7 @@
       "refersTo": "button",
       "description": "Every other action.",
       "html": "<button class=\"ds-button\">Restore</button>",
-      "css": ".ds-button { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #191d22; color: #eef1f3; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1);  } .ds-button:hover { background: #21262c; } .ds-button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
+      "css": ".ds-button { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #2b323b; color: #f1f4f6; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1);  } .ds-button:hover { background: #363f49; } .ds-button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
     },
     {
       "name": "Quiet Button",
@@ -382,7 +657,7 @@
       "refersTo": "button-quiet",
       "description": "The way out, or the least important action.",
       "html": "<button class=\"ds-quiet\">Cancel</button>",
-      "css": ".ds-quiet { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: #a7afb6; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1); padding: 0 10px; } .ds-quiet:hover { background: #191d22; } .ds-quiet:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
+      "css": ".ds-quiet { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: #b6bec6; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1); padding: 0 10px; } .ds-quiet:hover { background: #2b323b; } .ds-quiet:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
     },
     {
       "name": "Search Field",
@@ -390,22 +665,22 @@
       "refersTo": "search-field",
       "description": "Finds anything Claude wrote down.",
       "html": "<label class=\"ds-search\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input placeholder=\"Find anything Claude wrote down\"></label>",
-      "css": ".ds-search { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 14px 0 22px; background: #121519; border-radius: 16px; color: #8d959d; } .ds-search:focus-within { box-shadow: inset 0 0 0 2px #d97757; } .ds-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: #eef1f3; font: inherit; font-size: 21px; letter-spacing: -0.02em; } .ds-search input::placeholder { color: #8d959d; }"
+      "css": ".ds-search { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 14px 0 22px; background: #12161b; border-radius: 16px; color: #9aa3ac; } .ds-search:focus-within { box-shadow: inset 0 0 0 2px #d97757; } .ds-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: #f1f4f6; font: inherit; font-size: 21px; letter-spacing: -0.02em; } .ds-search input::placeholder { color: #9aa3ac; }"
     },
     {
       "name": "Navigation Row",
       "kind": "nav",
       "description": "A kind or a project, with its count.",
       "html": "<nav class=\"ds-nav\"><button aria-current=\"true\">Everything<span>42</span></button><button>Memory notes<span>23</span></button></nav>",
-      "css": ".ds-nav { display: grid; gap: 2px; width: 220px; } .ds-nav button { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: #a7afb6; font-weight: 500; font-size: 15px; cursor: pointer; } .ds-nav span { margin-left: auto; color: #8d959d; font-size: 14px; font-weight: 400; } .ds-nav button:hover { background: #121519; color: #eef1f3; } .ds-nav [aria-current] { background: #191d22; color: #eef1f3; font-weight: 600; } .ds-nav button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
+      "css": ".ds-nav { display: grid; gap: 2px; width: 220px; } .ds-nav button { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: #b6bec6; font-weight: 500; font-size: 15px; cursor: pointer; } .ds-nav span { margin-left: auto; color: #9aa3ac; font-size: 14px; font-weight: 400; } .ds-nav button:hover { background: #12161b; color: #f1f4f6; } .ds-nav [aria-current] { background: #2b323b; color: #f1f4f6; font-weight: 600; } .ds-nav button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
     },
     {
       "name": "Result Row",
       "kind": "custom",
       "refersTo": "row-selected",
-      "description": "Something Claude wrote; the open one is on Clay Shadow.",
-      "html": "<div class=\"ds-results\"><button aria-current=\"true\"><b>Who to ask about buoys</b><i>12 Mar</i><span>harbour-map: Call the harbour office before noon</span></button><button><b>Visitors read it from 6 metres</b><i>10 Mar</i><span>tide-clock: Minimum digit height and contrast</span></button></div>",
-      "css": ".ds-results { display: grid; width: 380px; } .ds-results button { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: #eef1f3; font-size: 15px; text-align: left; cursor: pointer; } .ds-results b { font-weight: 600; } .ds-results :is(i, span) { font-style: normal; font-size: 14px; color: #8d959d; } .ds-results span { grid-column: 1 / -1; } .ds-results button:hover { background: #191d22; } .ds-results [aria-current], .ds-results [aria-current]:hover { background: #33211b; } .ds-results [aria-current] :is(i, span) { color: #d3b5a9; } .ds-results button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
+      "description": "Something Claude wrote: its icon and word in the colour of its kind, the open one on Clay Shadow.",
+      "html": "<div class=\"ds-results\"><button aria-current=\"true\"><svg width=\"32\" height=\"32\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 0h12l8 8v12a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Z\" fill=\"#434c57\"/><path d=\"M16 0v8h8Z\" fill=\"#d6e2f0\" opacity=\".6\"/></svg><b>Who to ask about buoys</b><span>Call the harbour office before noon</span><em>Where to look</em></button><button><svg width=\"32\" height=\"32\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 0h12l8 8v12a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Z\" fill=\"#434c57\"/><path d=\"M16 0v8h8Z\" fill=\"#d6e2f0\" opacity=\".6\"/></svg><b>Marta signs off the design</b><span>By email, with a photo of the real screen</span><em>Where to look</em></button></div>",
+      "css": ".ds-results { display: grid; width: 380px; background: #12161b; border-radius: 16px; padding: 12px; } .ds-results button { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 32px 1fr; gap: 1px 12px; padding: 10px; border: 0; border-radius: 8px; background: none; color: #f1f4f6; font-size: 15px; text-align: left; cursor: pointer; } .ds-results svg { grid-row: 1 / 4; } .ds-results b { font-weight: 600; } .ds-results span { font-size: 14px; color: #b6bec6; } .ds-results em { font-style: normal; font-size: 14px; font-weight: 500; color: #d6e2f0; } .ds-results button:hover { background: #1f252c; } .ds-results [aria-current], .ds-results [aria-current]:hover { background: #43291f; } .ds-results [aria-current] span { color: #e2c4b8; } .ds-results button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
     },
     {
       "name": "Record Rows",
@@ -413,7 +688,7 @@
       "refersTo": "record-row",
       "description": "What happened, what will happen, what is kept.",
       "html": "<ul class=\"ds-records\"><li><b>7 notes moved</b><span>Claude reads them at the start of the next session.</span></li><li><b>3 conversations moved</b><span>You can resume them from the new folder.</span></li></ul>",
-      "css": ".ds-records { font-family: Switzer, system-ui, sans-serif; list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 15px; } .ds-records li { display: grid; grid-template-columns: minmax(170px, 34%) 1fr; gap: 2px 20px; padding: 10px 16px; border-radius: 8px; background: #191d22; color: #a7afb6; } .ds-records b { font-weight: 600; color: #eef1f3; }"
+      "css": ".ds-records { font-family: Switzer, system-ui, sans-serif; list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 15px; } .ds-records li { display: grid; grid-template-columns: minmax(170px, 34%) 1fr; gap: 2px 20px; padding: 10px 16px; border-radius: 8px; background: #2b323b; color: #b6bec6; } .ds-records b { font-weight: 600; color: #f1f4f6; }"
     },
     {
       "name": "Path Panel",
@@ -421,28 +696,40 @@
       "refersTo": "path-panel",
       "description": "The old folder above the new one, with only the changed part lit and what travels in between.",
       "html": "<dl class=\"ds-paths\"><dt>From</dt><dd>~/code/<b class=\"ds-old\">tide-clock</b></dd><dd class=\"ds-load\"><span><b>7</b> notes</span><span><b>3</b> conversations</span></dd><dt>To</dt><dd>~/code/<b class=\"ds-new\">harbour-clock</b></dd></dl>",
-      "css": ".ds-paths { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 44px 1fr; gap: 10px 12px; align-items: baseline; margin: 0; padding: 20px 24px; border-radius: 16px; background: #191d22; } .ds-paths dt { color: #8d959d; font-size: 14px; } .ds-paths dd { margin: 0; font-size: 21px; line-height: 1.35; letter-spacing: -0.02em; color: #8d959d; } .ds-paths b { font-weight: 600; } .ds-paths .ds-old { color: #f2b95e; } .ds-paths .ds-new { color: #d97757; } .ds-paths .ds-load { grid-column: 2; display: flex; gap: 20px; font-size: 15px; letter-spacing: 0; color: #a7afb6; } .ds-load b { color: #eef1f3; }"
+      "css": ".ds-paths { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 44px 1fr; gap: 10px 12px; align-items: baseline; margin: 0; padding: 20px 24px; border-radius: 16px; background: #2b323b; } .ds-paths dt { color: #9aa3ac; font-size: 14px; } .ds-paths dd { margin: 0; font-size: 21px; line-height: 1.35; letter-spacing: -0.02em; color: #9aa3ac; } .ds-paths b { font-weight: 600; } .ds-paths .ds-old { color: #f2b95e; } .ds-paths .ds-new { color: #d97757; } .ds-paths .ds-load { grid-column: 2; display: flex; gap: 20px; font-size: 15px; letter-spacing: 0; color: #b6bec6; } .ds-load b { color: #f1f4f6; }"
     }
   ],
   "narrative": {
-    "northStar": "The Quiet Workbench",
-    "overview": "Sienna is OloPad's operating-screen system with one change: the accent is sienna instead of cyan. It is a tool for short visits. Someone opens it to find something, to rescue a project whose folder was renamed, or to take a backup, and then goes back to work. So the interface stays dark, flat and still, and lets the notes, conversations and pictures Claude left be the most colourful things on it.\n\nDepth comes from steps in tone, never from lines or shadows. Colour is information: sienna says \"this is where you are\" or \"this is what to press\", amber says a project lost its folder, red says something will be deleted or has failed. If none of these applies, there is no colour.",
+    "northStar": "The Labelled Workbench",
+    "overview": "Sienna is OloPad's operating-screen system with two changes: the accent is sienna instead of cyan, and colour is a language. It is a tool for short visits. Someone opens it to find something, to watch what Claude is writing, to rescue a project whose folder was renamed, or to take a backup, and then goes back to work. The interface stays dark and still, and everything on the bench carries a label you can read from across the room: a shape for the family, an icon and a colour for the kind, a word beside it.\n\nAn earlier version used no colour at all. It was calm, and it was hard to read: a note, a conversation and a file looked the same. That is why the rules below exist.",
     "keyCharacteristics": [
       "One search field above everything; the columns below are filters on it.",
-      "Near-black ground with four tone steps, no borders, no gradients, no glow.",
-      "One family, Switzer, in four weights. Nothing smaller than 14px.",
+      "Three planes that are clearly different: the window, the lists on it, and what is open on top of them.",
+      "A thing looks the same wherever it appears: in the menu, in a list, at the top of its page, inside a conversation.",
+      "No borders around areas, no gradients, no glow.",
+      "One family, Switzer, in four weights. Nothing smaller than 14px, except a key's name in the search field.",
       "Rows and controls have 8px corners, panels 16px.",
       "Old and new paths set one above the other, with only the changed part lit."
     ],
     "rules": [
       {
-        "name": "The Signal Rule",
-        "body": "Sienna appears only on the primary action, the selection, links, focus and the changed part of a path. A screen has one primary action.",
+        "name": "The Two Questions Rule",
+        "body": "A kind's colour answers \"what is this?\". Sienna answers \"where am I, and what can I press?\". Neither ever does the other's work.",
         "section": "colors"
       },
       {
-        "name": "The Amber Is Not A Warning Colour Rule",
-        "body": "Amber means Claude can't find something where it should be. Remarks and notes stay in Soft Ink.",
+        "name": "The Never Alone Rule",
+        "body": "A colour always comes with an icon and, where there is room, a word. Someone who can't tell two of them apart loses nothing.",
+        "section": "colors"
+      },
+      {
+        "name": "The Seven Apart Rule",
+        "body": "No two kinds, and no kind and state, are closer than 7 in OKLab (times 100). Measure before changing one.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Primary Rule",
+        "body": "A screen has one primary action.",
         "section": "colors"
       },
       {
@@ -452,7 +739,12 @@
       },
       {
         "name": "The Plain Heading Rule",
-        "body": "Group names are ordinary words in Muted Ink. No capitals, no spacing, no numbering.",
+        "body": "Group names are ordinary words in bold Ink at 17px, with their count beside them in Muted Ink. No capitals, no spacing, no numbering.",
+        "section": "typography"
+      },
+      {
+        "name": "The Loose Body Rule",
+        "body": "Text at 15px has 0.01em of extra space between letters. Without it, Switzer sets “files” so tight that it reads “fIles”. Headings stay tight.",
         "section": "typography"
       },
       {
@@ -467,15 +759,18 @@
       }
     ],
     "dos": [
+      "Do give a new kind of thing its shape, icon, colour and word in `src/ui/kinds.ts`, and use them everywhere.",
       "Do say what a button does with the name of the thing it does it to.",
       "Do show exactly what will run, in Code, before restoring something that lets Claude Code run programs.",
-      "Do put the project's name first on the second line of a row, at every width.",
-      "Do use the four tone steps in order: Ground, Surface, Raised, Hover."
+      "Do use the planes in order: Ground, Surface, Page, Raised, Hover."
     ],
     "donts": [
-      "Don't use borders, glows, gradients or resting shadows to separate things.",
-      "Don't use Sienna for a heading, an icon at rest or a background area.",
+      "Don't use borders, glows or gradients to separate things, or a coloured edge to mark them. A contrast theme is the one exception.",
+      "Don't colour a title, a long text or a whole row by its kind.",
+      "Don't give projects colours. Their number has no end, and ten more hues would end the language.",
+      "Don't use Sienna for a heading, for an icon at rest or for anything's kind.",
       "Don't use red for anything but deletion and failure.",
+      "Don't let anything move by itself but the dot of a log that is being followed.",
       "Don't set text under 14px, or labels in capitals.",
       "Don't close a dialog because a drag that began inside it ended outside."
     ]

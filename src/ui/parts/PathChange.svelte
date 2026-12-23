@@ -66,7 +66,7 @@
   .old { color: var(--ink); font-weight: 600; }
   .old.lost { color: var(--warn); }
   .done .old { color: var(--muted); font-weight: 400; }
-  .new { color: var(--accent); font-weight: 600; }
+  .new { color: var(--accent-hover); font-weight: 600; }
   .none { color: var(--soft); }
   .action { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
   .new { display: inline-block; max-width: 100%; vertical-align: top; animation: light 0.5s var(--ease); }

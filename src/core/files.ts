@@ -33,7 +33,7 @@ const DEPENDENCY_FOLDERS_BESIDE: Record<string, string[]> = {
   target: ['Cargo.toml', 'pom.xml'],
 };
 
-const isDependencyFolder = (name: string, siblings: Set<string>): boolean =>
+export const isDependencyFolder = (name: string, siblings: Set<string>): boolean =>
   DEPENDENCY_FOLDERS.has(name) || (DEPENDENCY_FOLDERS_BESIDE[name]?.some((file) => siblings.has(file)) ?? false);
 
 export async function exists(file: string): Promise<boolean> {
@@ -115,17 +115,21 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
 }
 
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
+const VIDEO = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv', '.avi', '.mkv', '.wmv']);
+const AUDIO = new Set(['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.flac', '.aac', '.opus']);
 const MARKDOWN = new Set(['.md', '.markdown', '.mdx']);
 const BINARY = new Set([
   '.zip', '.gz', '.tgz', '.xz', '.bz2', '.7z', '.rar', '.tar', '.exe', '.dll', '.so', '.dylib', '.wasm', '.node', '.class', '.jar',
   '.db', '.sqlite', '.sqlite3', '.db-wal', '.db-shm', '.db-journal', '.ldb', '.bin', '.dat', '.pyc', '.o', '.a',
-  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp3', '.wav', '.ogg', '.mp4', '.mov', '.webm', '.avi', '.mkv',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.wma',
   '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.psd', '.heic', '.tif', '.tiff', '.raw',
 ]);
 
 export function lookOf(file: string): FileLook {
   const extension = path.extname(file).toLowerCase();
   if (IMAGES.has(extension)) return 'image';
+  if (VIDEO.has(extension)) return 'video';
+  if (AUDIO.has(extension)) return 'audio';
   if (MARKDOWN.has(extension)) return 'markdown';
   if (extension === '.pdf') return 'pdf';
   return BINARY.has(extension) ? 'binary' : 'text';

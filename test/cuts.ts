@@ -78,25 +78,37 @@ async function attempt(kind: string, what: 'change' | 'undo', at: number, off: b
 }
 
 const started = Date.now();
-const [only] = process.argv.slice(2);
+const PARTS = 8;
+const [only, part] = process.argv.slice(2);
 if (only) {
   let stops = 0;
   for (const what of ['change', 'undo'] as const) {
     const total = await attempt(only, what, Infinity, false);
-    for (const off of [false, true]) for (let at = 1; at <= total; at++, stops++) await attempt(only, what, at, off);
+    for (const off of [false, true]) {
+      for (let at = 1; at <= total; at++) {
+        if (part !== undefined && at % PARTS !== Number(part)) continue;
+        await attempt(only, what, at, off);
+        stops++;
+      }
+    }
   }
-  console.log(`${only}: stopped ${stops} times, always put back`);
+  if (part === undefined) console.log(`${only}: stopped ${stops} times, always put back`);
+  else process.send?.(stops);
 } else {
-  // Each kind in a process of its own, because the stopping is done for a whole process.
+  // In processes of their own, because the stopping is done for a whole process. Each takes every eighth stop of one kind.
   const { spawn } = await import('node:child_process');
-  const waiting = Object.keys(kinds);
+  const stops = Object.fromEntries(Object.keys(kinds).map((kind) => [kind, 0]));
+  const waiting = Array.from({ length: PARTS }, (_, i) => Object.keys(kinds).map((kind) => [kind, String(i)] as const)).flat();
   let failed = false;
   await Promise.all(Array.from({ length: Math.min(waiting.length, os.availableParallelism()) }, async () => {
-    for (let kind = waiting.shift(); kind; kind = waiting.shift()) {
-      const child = spawn(process.execPath, [...process.execArgv, import.meta.filename, kind], { stdio: 'inherit' });
-      if ((await new Promise((resolve) => child.on('exit', resolve))) !== 0) failed = true;
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      const [kind, number] = next;
+      const child = spawn(process.execPath, [...process.execArgv, import.meta.filename, kind, number], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+      child.on('message', (count: number) => (stops[kind]! += count));
+      if ((await new Promise((resolve) => child.on('close', resolve))) !== 0) failed = true;
     }
   }));
+  for (const [kind, count] of Object.entries(stops)) console.log(`${kind}: stopped ${count} times`);
   console.log(failed ? 'FAILED' : `All put back, in ${((Date.now() - started) / 1000).toFixed(0)} s`);
   process.exitCode = failed ? 1 : 0;
 }

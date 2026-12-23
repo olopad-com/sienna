@@ -637,14 +637,15 @@ const later = async (file: string, text: string): Promise<void> => {
   await fsp.appendFile(file, text);
   await fsp.utimes(file, new Date(), new Date(Date.now() + 1000));
 };
-/** Makes the next matching call fail once, as when another program holds the file. */
+/** Makes the next matching call fail once, as when a disk does not answer. */
 function failOnce(t: TestContext, name: 'rename' | 'readFile', when: (...args: string[]) => boolean): void {
   const real = fsp[name] as (...args: unknown[]) => Promise<unknown>;
   t.after(() => Object.assign(fsp, { [name]: real }));
   Object.assign(fsp, { [name]: async (...args: unknown[]) => {
     if (!when(...args.map(String))) return real(...args);
     Object.assign(fsp, { [name]: real });
-    throw Object.assign(new Error('EBUSY: open elsewhere'), { code: 'EBUSY' });
+    // Not EBUSY, which Sienna waits out on Windows.
+    throw Object.assign(new Error('EIO: the disk did not answer'), { code: 'EIO' });
   } });
 }
 
@@ -677,7 +678,7 @@ test('an undo that stops while something newer waits in the old place brings tha
   await later(path.join(memory(b, clock), 'MEMORY.md'), '- [Found again](found-again.md) — in the old folder\n');
   await later(session, '{"type":"user"}\n');
   failOnce(t, 'rename', (from, to) => from === b.data(harbour) && to === b.data(clock));
-  await assert.rejects(undo(b, id), /EBUSY/);
+  await assert.rejects(undo(b, id), /EIO/);
   assert.equal(await there(session), false, 'it waits in the activity’s folder');
   await undo(b, id);
   assert.deepEqual(await notesIn(b, clock), [...notes, 'found-again.md'].sort());
@@ -691,7 +692,7 @@ test('a file that can’t be read for a moment is not taken for gone', async (t)
   const id = await move(b, b.code('tide-clock'), b.code('harbour-clock'));
   await fsp.appendFile(history, '{"display":"typed since"}\n');
   failOnce(t, 'readFile', (file) => file === history);
-  await assert.rejects(undo(b, id), /EBUSY/);
+  await assert.rejects(undo(b, id), /EIO/);
   assert.match(await read(history), /typed since/);
   await undo(b, id);
   assert.match(await read(history), /typed since/);

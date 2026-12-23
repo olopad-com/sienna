@@ -1,6 +1,7 @@
 <script lang="ts">
   import { host } from '../api.svelte.ts';
-  import Bar from '../parts/Bar.svelte';
+  import Head from '../parts/Head.svelte';
+  import Mark from '../parts/Mark.svelte';
   import Check from '../parts/Check.svelte';
   import { store } from '../store.svelte.ts';
 
@@ -15,10 +16,9 @@
   const open = (folder: string): void => void store.attempt(() => host.openFolder(folder));
 </script>
 
-<Bar />
 {#if info && library}
+  <Head large kind={{ tone: 'other', icon: Mark }} title="Sienna {info.version}" />
   <article>
-    <h1>Sienna {info.version}</h1>
     <p class="soft lead">Scratchpad and memory manager for Claude Code. A free product by <button class="link" onclick={() => void store.attempt(() => host.openLink('https://olopad.com'))}>OloPad</button>, not made or endorsed by Anthropic.</p>
 
     <h2>Where Claude Code keeps things</h2>
@@ -40,8 +40,8 @@
 {/if}
 
 <style>
-  article { flex: 1; overflow-y: auto; padding: 12px 40px 40px 34px; }
-  .lead { margin: 8px 0; max-width: 62ch; }
+  article { flex: 1; overflow-y: auto; padding: 24px 40px 40px 86px; }
+  .lead { margin: 0 0 8px; max-width: 62ch; }
   h2 { margin: 30px 0 8px; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; }
   dt { color: var(--soft); }
@@ -49,5 +49,6 @@
   pre { font: 14px/1.5 var(--mono); color: var(--soft); background: var(--ground); border-radius: 8px; padding: 14px 16px; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .check { margin: 6px -14px; max-width: 640px; }
   .aside { margin-top: 14px; max-width: 62ch; }
+  @container (max-width: 640px) { article { padding-left: 26px; padding-right: 26px; } }
   @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } }
 </style>

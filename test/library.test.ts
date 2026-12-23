@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { test } from 'node:test';
-import { bench } from './help.ts';
+import { Readable } from 'node:stream';
+import { mock, test, type TestContext } from 'node:test';
+import { bench, openLibrary } from './help.ts';
 import { suggestFolders } from '../src/core/find-folder.ts';
 import { folderName } from '../src/core/paths.ts';
 import { Search } from '../src/core/search.ts';
+import { emptyIndex, readOn, toMarkdown } from '../src/core/transcript.ts';
 
 test('finds projects, missing folders and shared memory', async (t) => {
   const { library, code } = await bench(t);
   const tide = library.project(folderName(code('tide-clock')));
   assert.equal(tide.folder, code('tide-clock'));
   assert.equal(tide.folderState, 'missing');
-  assert.deepEqual([tide.notes, tide.conversations, tide.files], [7, 3, 7]);
+  assert.deepEqual([tide.notes, tide.conversations, tide.files], [7, 3, 38]);
   const notes = library.project(folderName(code('field-notes')));
   assert.equal(notes.memoryLink?.projectId, folderName(code('field-app')));
   assert.deepEqual(library.project(folderName(code('field-app'))).sharedWith, [notes.id]);
@@ -31,7 +34,7 @@ test('reads titles, notes and both scratchpad layouts', async (t) => {
   const [index, note] = library.notes(folderName(code('tide-clock')));
   assert.equal(index?.type, 'index');
   assert.deepEqual([note?.title, note?.type], ['Tide tables come from the harbour office', 'project']);
-  assert.equal((await library.files(folderName(code('harbour-map')))).length, 2, 'the short layout is found from the session id');
+  assert.equal((await library.files(folderName(code('harbour-map')))).length, 3, 'the short layout is found from the session id');
   const bundle = (await library.files(folderName(code('tide-clock')))).find((one) => one.bundle);
   assert.equal(bundle?.file, 'check/node_modules');
 });
@@ -51,6 +54,168 @@ test('joins steps with their results, and reads on as a transcript grows', async
   const after = await library.transcript(id, session.sessionId);
   assert.equal(after.total, before.total + 1, 'the unfinished line waits');
   assert.equal(after.messages.at(-1)?.blocks[0]?.type, 'text');
+});
+
+test('reading that breaks off goes on where it stopped', async (t) => {
+  const { library, code } = await bench(t);
+  const id = folderName(code('tide-clock'));
+  const session = library.conversations(id)[0]!;
+  const whole = await library.transcript(id, session.sessionId);
+  const lines = (await fsp.readFile(session.path, 'utf8')).split('\n');
+  const half = Buffer.byteLength(lines.slice(0, Math.ceil(lines.length / 2)).join('\n')) + 5;
+
+  const index = emptyIndex();
+  const mocked = mock.method(fs, 'createReadStream', () => Readable.from((async function* () {
+    yield (await fsp.readFile(session.path)).subarray(0, half);
+    throw new Error('EIO');
+  })()) as unknown as fs.ReadStream);
+  await assert.rejects(readOn(session.path, index), /EIO/);
+  mocked.mock.restore();
+  assert.ok(index.offsets.length > 0 && index.size <= half);
+  await readOn(session.path, index);
+  assert.equal(index.offsets.length, whole.total);
+  assert.deepEqual(index, await readOn(session.path, emptyIndex()));
+});
+
+test('remembers what it read, not what has taken its place meanwhile', async (t) => {
+  const { library, code } = await bench(t);
+  const { path: file } = library.conversations(folderName(code('tide-clock')))[0]!;
+  const was = await fsp.readFile(file, 'latin1');
+  const mocked = mock.method(fs, 'createReadStream', () => Readable.from((async function* () {
+    yield Buffer.from(was.slice(0, 900), 'latin1');
+    yield Buffer.from(was.slice(900), 'latin1');
+    await fsp.writeFile(file, `{"type":"system"}\n${was}`, 'latin1'); // Written anew, and longer, while it was read.
+  })()) as unknown as fs.ReadStream);
+  const index = await readOn(file, emptyIndex());
+  mocked.mock.restore();
+  assert.equal(index.mark, was.slice(0, index.size).slice(-512));
+});
+
+test('a record of a shape nobody knows stops nothing', async (t) => {
+  const odd = [[null], [5, 'words', { text: 'without a type' }, { type: 'text', text: 7 }], { type: 'text' }, 12];
+  const read = await written(t, ({ you, say, ask, got, raw }) => {
+    you('Before');
+    for (const content of odd) raw(content);
+    got('nobody', [null, { type: 'image' }]);
+    for (const [i, content] of [{ rows: [1, 2] }, 12, [null], [{ type: 'text', text: 7 }]].entries()) {
+      ask(`odd${i}`, 'Bash', { command: 'ls' });
+      got(`odd${i}`, content);
+    }
+    say('After');
+  });
+  const { messages, steps } = await read(0, 99);
+  assert.deepEqual(messages.flatMap((one) => one.blocks).filter((one) => one.type === 'text').map((one) => one.text), ['Before', 'After']);
+  assert.equal(steps.length, 4);
+});
+
+test('an interruption and a command typed with "!" are told as what they are', async (t) => {
+  const read = await written(t, ({ you, say, ask, got }) => {
+    you('<bash-input>ls src/*/test/* && echo `date` __init__</bash-input>');
+    you('<bash-stdout>plan.txt</bash-stdout><bash-stderr></bash-stderr>');
+    ask('a', 'Edit', { file_path: '/a/b.ts', old_string: 'x', new_string: 'y' });
+    got('a', '<tool_use_error>File has not been read yet</tool_use_error>', true);
+    you('[Request interrupted by user for tool use]');
+    you('Read it first');
+    say('Yes');
+  });
+  const { messages, steps } = await read(0, 99);
+  assert.deepEqual(messages.map((one) => one.role), ['user', 'assistant', 'stop', 'user', 'assistant']);
+  assert.deepEqual(messages[0]!.blocks, [{ type: 'text', text: '```\n! ls src/*/test/* && echo `date` __init__\n```' }], 'Markdown leaves its signs alone');
+  assert.equal(steps[0]?.result, 'File has not been read yet');
+  assert.match(toMarkdown('x', messages), /\n\n\*You stopped Claude here\.\*\n\n## You\n/);
+});
+
+test('words sent together with an interruption are not lost, and what Claude looked at was not sent by the person', async (t) => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA' } };
+  const read = await written(t, ({ you, say, ask, got, sent }) => {
+    you('Look at both charts');
+    ask('a', 'Read', { file_path: '/a/1.png' });
+    ask('b', 'Read', { file_path: '/a/2.png' });
+    got('a', [picture]);
+    got('b', [picture]);
+    say('The curve is steep.');
+    sent([picture]);
+    sent([{ type: 'text', text: '[Request interrupted by user]' }, { type: 'text', text: '<system-reminder>Be brief</system-reminder>' }]);
+    sent([{ type: 'text', text: '[Request interrupted by user]' }, { type: 'text', text: 'The pelican can wait' }]);
+  });
+  const { messages } = await read(0, 99);
+  assert.deepEqual(messages.slice(-2).map((one) => one.role), ['stop', 'user']);
+  assert.match(toMarkdown('x', messages.slice(-1)), /The pelican can wait/);
+  assert.deepEqual(toMarkdown('x', messages.slice(0, -2)).match(/^(## .*|\*\(image\)\*)$/gm), ['## You', '## Claude', '*(image)*', '*(image)*', '## Claude', '## You', '*(image)*']);
+});
+
+test('what a step was asked can be read by a person', async (t) => {
+  const read = await written(t, ({ you, ask }) => {
+    you('Go');
+    ask('a', 'AskUserQuestion', { questions: [{ question: 'Which harbour?', options: [{ label: 'North', description: 'The old one' }, { label: 'South' }] }, { question: 'Since when?', options: [] }] });
+    ask('b', 'TaskCreate', { subject: 'Draw the curves', description: 'Both of them' });
+    ask('c', 'WebSearch', { query: 'tides', allowed_domains: ['example.org', 'example.com'], limit: 3 });
+  });
+  const { steps } = await read(0, 99);
+  assert.deepEqual(steps.map((one) => one.summary), ['Which harbour? Since when?', 'Draw the curves', 'tides']);
+  assert.equal(steps[0]?.fields.questions?.trim(), '- question: Which harbour?\n  options: \n    - label: North\n      description: The old one\n    - label: South\n- question: Since when?\n  options:');
+  assert.deepEqual([steps[2]?.fields.allowed_domains?.trim(), steps[2]?.fields.limit], ['- example.org\n- example.com', '3']);
+});
+
+/** A conversation of its own, one record for each block, as Claude Code writes them. */
+async function written(t: TestContext, records: (words: { you: (text: string) => void; say: (text: string) => void; ask: (id: string, name: string, input: object) => void; got: (id: string, content: unknown, failed?: boolean) => void; raw: (content: unknown) => void; sent: (content: unknown) => void }) => void) {
+  const { library, data, code, look } = await bench(t);
+  const lines: string[] = [];
+  const add = (type: string, content: unknown): void => void lines.push(JSON.stringify({ type, uuid: `u${lines.length}`, timestamp: '2026-03-14T10:00:00Z', message: { role: type, content } }));
+  records({
+    you: (text) => add('user', text), say: (text) => add('assistant', [{ type: 'text', text }]), ask: (id, name, input) => add('assistant', [{ type: 'tool_use', id, name, input }]),
+    raw: (content) => add('assistant', content), sent: (content) => add('user', content),
+    got: (id, content, failed) => add('user', [{ type: 'tool_result', tool_use_id: id, content, ...(failed ? { is_error: true } : {}) }]),
+  });
+  const id = '22222222-2222-4333-8444-555555555555';
+  await fsp.writeFile(path.join(data(code('harbour-map')), `${id}.jsonl`), `${lines.join('\n')}\n`);
+  await look();
+  return async (from: number, to: number) => {
+    const { messages } = await library.transcript(folderName(code('harbour-map')), id, from, to);
+    return { messages, steps: messages.flatMap((one) => one.blocks.filter((block) => block.type === 'tool')) };
+  };
+}
+
+test('keeps what a step was asked and what came back as it was', async (t) => {
+  const post = 'title: Hello\nauthor: Anna\ncontent: First words\nend: yes\n';
+  const read = await written(t, ({ you, ask, got }) => {
+    you('Go');
+    ask('a', 'Write', { file_path: '/a/post.yaml', content: post });
+    got('a', 'File created');
+    ask('b', 'Bash', { command: 'npm run deploy', dangerouslyDisableSandbox: true });
+    got('b', '');
+    ask('c', 'Read', { file_path: '/a/shot.png' });
+    got('c', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA' } }]);
+    ask('d', 'ToolSearch', { query: 'web', max_results: 5 });
+    got('d', [{ type: 'tool_reference', tool_name: 'WebFetch' }, { type: 'tool_reference', tool_name: 'WebSearch' }]);
+    ask('e', 'Read', { file_path: '/a/doc.pdf' });
+    got('e', [{ type: 'text', text: 'Two pages' }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'AA' } }]);
+    ask('f', 'Edit', { file_path: '/a/b.ts', old_string: 'x'.repeat(30_000), new_string: 'short' });
+  });
+  const { steps, messages } = await read(0, 99);
+  assert.deepEqual(steps[0]?.fields, { file_path: '/a/post.yaml', content: post });
+  assert.deepEqual(steps[1]?.fields, { command: 'npm run deploy', dangerouslyDisableSandbox: 'true' });
+  assert.deepEqual(steps.map((one) => one.result), ['File created', '', 'A picture, shown below', 'WebFetch\nWebSearch', 'Two pages\nA PDF', '']);
+  assert.deepEqual(steps.map((one) => one.answered), [true, true, true, true, true, false]);
+  assert.equal(messages.flatMap((one) => one.blocks).filter((one) => one.type === 'image').length, 1);
+  assert.match(steps[5]?.fields.old_string ?? '', /^x{20000}\n… 10,000 more characters$/);
+  assert.equal(steps[5]?.fields.new_string, 'short', 'each is cut by itself');
+});
+
+test('a step finds the answer that came after its part', async (t) => {
+  const ids = Array.from({ length: 45 }, (_, i) => `q${i}`);
+  const read = await written(t, ({ you, say, ask, got }) => {
+    you('Read them all');
+    ask('lost', 'Bash', { command: 'sleep 1' });
+    you('Go on');
+    for (const id of ids) ask(id, 'Read', { file_path: `/a/${id}.txt` });
+    for (const id of ids.toReversed()) got(id, id === 'q7' ? 'No such file' : `text of ${id}`, id === 'q7');
+    say('Done');
+  });
+  const { steps, messages } = await read(0, 48);
+  assert.deepEqual(steps.map((one) => one.result), ['', ...ids.map((id) => (id === 'q7' ? 'No such file' : `text of ${id}`))]);
+  assert.deepEqual(steps.filter((one) => !one.answered || one.failed).map((one) => [one.answered, one.failed]), [[false, false], [true, true]], 'one was never answered, one failed');
+  assert.doesNotMatch(JSON.stringify(messages), /Done/, 'what comes after the part stays out of it');
 });
 
 test('search needs every word and says where it was found', async (t) => {
@@ -95,4 +260,98 @@ test('reading for search is silent when nothing is new', async (t) => {
   await search.prepare((done) => told.push(done));
   assert.ok(first > 0);
   assert.equal(told.length, first, 'otherwise every search would set off another one');
+});
+
+test('lists what the person wrote, and where steps failed', async (t) => {
+  const { library, code } = await bench(t);
+  const id = folderName(code('tide-clock'));
+  const { sessionId } = library.conversations(id).find((one) => one.title === 'Fix the spring tide drift')!;
+  const asks = await library.asks(id, sessionId);
+  assert.deepEqual(asks.map(({ text, failed }) => [text, failed]), [['The clock was 8 minutes late this morning. Can you find out why?', 0], ['Do that, and draw me both curves so I can show Marta.', 1]]);
+  const { messages } = await library.transcript(id, sessionId, 0);
+  assert.deepEqual(messages.filter((one) => one.role === 'user').map((one) => one.at), asks.map((one) => one.at));
+  const { prompts, opening } = library.conversation(id, sessionId);
+  assert.deepEqual([prompts, opening], [2, asks[0]?.text]);
+});
+
+test('shows what is said in a conversation at once, without reading everything again', async (t) => {
+  const { library, code } = await bench(t);
+  const id = folderName(code('tide-clock'));
+  const { sessionId, path: file } = library.conversations(id).find((one) => one.title === 'Fix the spring tide drift')!;
+  const before = await library.transcript(id, sessionId, 0);
+  const said = { type: 'user', uuid: 'said-now', timestamp: new Date().toISOString(), message: { role: 'user', content: 'And the moon?' } };
+  await fsp.appendFile(file, `${JSON.stringify(said)}\n`);
+  const after = await library.transcript(id, sessionId, 0);
+  assert.equal(after.total, before.total + 1);
+  assert.equal((await library.asks(id, sessionId)).at(-1)?.text, 'And the moon?');
+  // Written anew and shorter: nothing of the old text may stay.
+  await fsp.writeFile(file, `${JSON.stringify(said)}\n`);
+  assert.deepEqual((await library.asks(id, sessionId)).map((one) => one.text), ['And the moon?']);
+});
+
+test('what can’t be read to its end is tried once, until it changes', async (t) => {
+  const { library, code } = await bench(t);
+  const search = new Search(library);
+  const reads = async (): Promise<number> => {
+    const told: string[] = [];
+    await search.prepare((done, total) => told.push(`${done} of ${total}`));
+    assert.equal(told.at(-1), told.length ? `${told.length} of ${told.length}` : undefined, 'the end is always told');
+    return told.length;
+  };
+  await reads();
+  const { path: file } = library.conversations(folderName(code('tide-clock')))[0]!;
+  await fsp.appendFile(file, '{"type":"user","message":{"role":"user","content":"cut off he');
+  await library.scan();
+  assert.deepEqual([await reads(), await reads()], [1, 0], 'otherwise every look would set off another one');
+  await library.scan();
+  assert.equal(await reads(), 0);
+  await fsp.appendFile(file, 're"}}\n');
+  await library.scan();
+  assert.deepEqual([await reads(), await reads()], [1, 0]);
+  assert.equal((await search.run('cut off here')).totals.conversation, 1);
+
+  if (process.platform === 'win32' || process.getuid?.() === 0) return;
+  await fsp.appendFile(file, '{"type":"system"}\n');
+  await fsp.chmod(file, 0);
+  await library.scan();
+  assert.deepEqual([await reads(), await reads()], [1, 0], 'a file that can’t be opened');
+});
+
+test('a record that is taken out again takes nothing else with it', async (t) => {
+  const b = await bench(t);
+  const id = folderName(b.code('tide-clock'));
+  const { sessionId, path: file } = b.library.conversations(id).find((one) => one.title === 'Fix the spring tide drift')!;
+  const said = (library: typeof b.library) => library.transcript(id, sessionId, 0).then(({ messages }) => messages);
+  await said(b.library);
+  const lines = (await fsp.readFile(file, 'utf8')).split('\n');
+  const more = JSON.stringify({ type: 'user', uuid: 'later', message: { role: 'user', content: `Longer than what was there. ${'And so on. '.repeat(400)}` } });
+  await fsp.writeFile(file, [...lines.slice(0, 1), ...lines.slice(2, -1), more, ''].join('\n'));
+  await b.library.scan();
+  assert.deepEqual(await said(b.library), await said(await openLibrary(b)));
+
+  await fsp.writeFile(path.join(file.slice(0, -6), 'custom-title.json'), '{"customTitle":"My own title"}');
+  await b.look();
+  await fsp.writeFile(file, `${lines[0]}\n`);
+  assert.equal((await said(b.library)).length, 1);
+  assert.equal(b.library.conversation(id, sessionId).title, 'My own title', 'a shorter file keeps its title');
+});
+
+test('a conversation that Claude Code deleted is gone everywhere', async (t) => {
+  const { library, code } = await bench(t);
+  const search = new Search(library);
+  await search.prepare(() => undefined);
+  const id = folderName(code('tide-clock'));
+  assert.equal((await search.run('1,411 tides')).totals.conversation, 1);
+  const named = (title: string) => library.conversations(id).find((one) => one.title === title)!;
+  await fsp.rm(named('Import a year of tide tables').path);
+  await library.scan();
+  assert.deepEqual([library.conversations(id).length, library.project(id).conversations], [2, 2]);
+  assert.equal((await search.run('1,411 tides')).totals.conversation, 0);
+
+  // Opened before the next look at the disk.
+  const other = named('Make the digits readable from the door');
+  await fsp.rm(other.path);
+  assert.equal((await library.suggest(id))[0]?.folder, code('harbour-clock'), 'the others still say where the project went');
+  await assert.rejects(library.transcript(id, other.sessionId), /^Error: That conversation is no longer there\.$/);
+  assert.equal(library.conversations(id).length, 1);
 });

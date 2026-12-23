@@ -1,4 +1,4 @@
-/** One field over notes, conversations and scratchpad file names. */
+/** One field over notes, conversations and file names. */
 import fsp from 'node:fs/promises';
 import { splitFrontmatter, type ClaudeLibrary } from './library.ts';
 import { recordAt } from './transcript.ts';
@@ -57,7 +57,7 @@ export class Search {
 
   /** Reads what is new in every conversation, newest first, so that searching is instant. Silent when nothing is new. */
   async prepare(progress: (done: number, total: number) => void): Promise<void> {
-    const all = this.#library.conversations().filter((one) => this.#library.indexNow(one.projectId, one.sessionId).size < one.bytes);
+    const all = this.#library.unread();
     let done = 0;
     const next = all[Symbol.iterator]();
     const reader = async (): Promise<void> => {
@@ -92,9 +92,9 @@ export class Search {
       if (found) scored.conversations.push({ score: found.score, time: conversation.modified, hit: toHit(conversation, index.text, found, found.at < 0 ? null : recordAt(index, found.at)) });
     }
     for (const project of this.#library.projects) {
-      for (const file of this.#library.filesNow(project.id)) {
-        if (query.words.every((word) => word.test(file.file))) {
-          const name = file.file.slice(file.file.lastIndexOf('/') + 1);
+      for (const file of [...this.#library.filesNow(project.id), ...(await this.#library.beside(project.id))]) {
+        const name = file.title ?? file.file.slice(file.file.lastIndexOf('/') + 1);
+        if (query.words.every((word) => word.test(file.file) || word.test(name))) {
           scored.files.push({ score: query.words.every((word) => word.test(name)) ? 1 : 0, time: file.modified, hit: { item: file, before: '', match: '', after: '', count: 1, message: null } });
         }
       }

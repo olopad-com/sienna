@@ -10,16 +10,22 @@ Sienna shows you what is there, and makes it follow your project.
 
 ## What it does
 
-- **Find anything.** One search over memory notes, conversations and scratchpad files, in all your projects.
-- **Read it properly.** Formatted notes, conversations with Claude's steps folded away, pictures, text and PDFs.
+- **Find anything.** One search over memory notes, conversations and files, in all your projects.
+- **Read it properly.** Formatted notes that link to each other, and conversations with Claude's steps folded away and your own messages one key apart.
+- **Browse the files.** Folders as they are on the disk, a gallery of every picture, video, sound and PDF, and the latest files of all projects by kind and by name.
+- **Follow a log while it is written.** New lines appear by themselves, and wait below when you scroll up. Errors and warnings are counted and one click away. Files of a hundred megabytes open at once, because they are read in parts. CSV opens as a table.
 - **Reconnect a renamed project.** Sienna notices when a project's folder is gone, suggests where it went, and moves notes, conversations, scratchpad and folder settings to the new place.
 - **Start a new project from an old one.** Copy what Claude knows, or let two folders share one memory.
 - **Back up and restore.** Everything, one project or one conversation, in a single file you can restore on another computer, to any folder.
 - **Undo.** Every change is listed under *Changes* and can be taken back, also a week later: what Claude wrote since stays. If Sienna or the computer stops half-way, everything is put back at the next start. Nothing is deleted until you choose *Forget*.
 
-| Search | Scratchpad |
+| Gallery | Log |
 | --- | --- |
-| ![Search results beside an open memory note](docs/images/search.png) | ![Pictures from the scratchpad](docs/images/scratchpad.png) |
+| ![Every picture, video and sound of a conversation](docs/images/gallery.png) | ![A log with its errors marked, followed while it is written](docs/images/log.png) |
+
+| Conversation | Search |
+| --- | --- |
+| ![A conversation with the files it left and its steps folded away](docs/images/conversation.png) | ![Search results beside an open memory note](docs/images/search.png) |
 
 ## Download
 

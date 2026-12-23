@@ -2,24 +2,35 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { backup, backupSizes, previewRestore, restore } from '../core/backup.ts';
+import { Browser, mayRead } from '../core/browse.ts';
 import { carry, planCarry, removeItem } from '../core/carry.ts';
 import { walk, writeWhole } from '../core/files.ts';
 import { Journal, SINCE } from '../core/journal.ts';
 import { ClaudeLibrary, splitFrontmatter } from '../core/library.ts';
+import { follow, readText } from '../core/read-text.ts';
 import { Search } from '../core/search.ts';
 import { listChanges, recover, undoChange } from '../core/undo.ts';
 import { toMarkdown } from '../core/transcript.ts';
 import type { Progress, Recovered, ScratchFile } from '../core/types.ts';
-import type { Answer, Events, Service } from '../shared/api.ts';
+import type { Answer, Events, Left, Service } from '../shared/api.ts';
+import { countSorts } from '../shared/sorts.ts';
 
-const LONGEST_TEXT = 1_500_000;
 const MOST_FILES = 3000;
+/** The list of everything shows no more of one kind. */
+const FEW = 20;
+const isPicture = (one: ScratchFile): boolean => one.look === 'image' && one.bytes > 0;
+const leftBehind = (files: ScratchFile[]): Record<string, Left> =>
+  Object.fromEntries([...Map.groupBy(files.filter((one) => one.sessionId), (one) => one.sessionId!)].map(([id, some]) => {
+    const pictures = some.filter(isPicture);
+    return [id, { sorts: countSorts(some), pictures: pictures.slice(0, 4), images: pictures.length }];
+  }));
 const port = process.parentPort;
 const [, , dataFolder = '', version = ''] = process.argv;
 
 const library = new ClaudeLibrary();
 const journal = new Journal(dataFolder);
 const search = new Search(library);
+const browser = new Browser(library);
 
 const tell = <K extends keyof Events>(event: K, value: Events[K]): void => port.postMessage({ event, value });
 let lastTold = 0;
@@ -41,8 +52,11 @@ const changed = async <T>(work: () => Promise<T>): Promise<T> => {
   try {
     return await work();
   } finally {
+    const counted = library.projects.some((one) => one.files !== null);
     library.forget();
     await library.scan();
+    // The menu goes on saying how much every project has, also those that are not open.
+    if (counted) for (const { id } of library.projects) await library.files(id);
   }
 };
 
@@ -62,12 +76,6 @@ const prepare = (): void => {
     .finally(() => (preparing = null));
 };
 
-const scratchFile = async (projectId: string, sessionId: string, name: string): Promise<ScratchFile> => {
-  const file = (await library.files(projectId)).find((one) => one.sessionId === sessionId && one.file === name);
-  if (!file) throw new Error('That file is no longer there.');
-  return file;
-};
-
 const api: Service = {
   async scan() {
     await ready;
@@ -83,12 +91,16 @@ const api: Service = {
       for (const id of ids) await library.files(id);
       prepare();
     }
-    const files = ids.flatMap((id) => library.filesNow(id)).sort((a, b) => b.modified - a.modified);
+    const mine = async (id: string): Promise<ScratchFile[]> => [...library.filesNow(id), ...(await library.beside(id))];
+    const filesBy: Record<string, number> = {};
+    for (const { id, files } of library.projects) if (files !== null) filesBy[id] = (await mine(id)).length;
+    const files = (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified);
     const counted = ids.every((id) => library.project(id).files !== null);
+    const pictures = files.filter(isPicture);
     return {
       // A project's own list of notes comes first; thirty of them in a row would hide everything else.
       notes: library.notes(projectId).toSorted((a, b) => (Number(b.type === 'index') - Number(a.type === 'index')) * (projectId === undefined ? -1 : 1) || b.modified - a.modified),
-      conversations: library.conversations(projectId), files: files.slice(0, MOST_FILES), filesTotal: counted ? files.length : null, projects: [...library.projects],
+      conversations: library.conversations(projectId), files: files.filter((one) => !one.bundle).slice(0, FEW), pictures: pictures.slice(0, MOST_FILES), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, sorts: countSorts(files), projects: [...library.projects], filesBy,
     };
   },
   search(text, projectId) {
@@ -98,21 +110,27 @@ const api: Service = {
   async note(projectId, file) {
     const note = library.notes(projectId).find((one) => one.file === file);
     if (!note) throw new Error('That note is no longer there.');
-    return { note, body: splitFrontmatter(await fsp.readFile(note.path, 'utf8')).body };
+    const source = await fsp.readFile(note.path, 'utf8');
+    return { note, body: splitFrontmatter(source).body, source };
   },
   transcript: (...args) => library.transcript(...args),
-  async file(projectId, sessionId, name) {
-    const file = await scratchFile(projectId, sessionId, name);
-    if (file.bundle || file.look === 'image' || file.look === 'pdf') return { file, text: null, cut: false };
-    const handle = await fsp.open(file.path);
+  asks: (projectId, sessionId) => library.asks(projectId, sessionId),
+  folder: (place) => browser.folder(place),
+  below: (...args) => browser.below(...args),
+  weights: (place) => browser.weights(place),
+  file: async (ref) => browser.file(ref),
+  async text(ref, from, encoding) {
+    const file = browser.file(ref);
+    return mayRead(file) ? readText(file.path, from, encoding) : null;
+  },
+  async follow(ref, known) {
+    let file;
     try {
-      const { buffer, bytesRead } = await handle.read(Buffer.alloc(Math.min(LONGEST_TEXT, (await handle.stat()).size)), 0);
-      const content = buffer.subarray(0, bytesRead);
-      if (content.subarray(0, 8000).includes(0)) return { file: { ...file, look: 'binary' }, text: null, cut: false };
-      return { file: file.look === 'binary' ? { ...file, look: 'text' } : file, text: content.toString('utf8'), cut: file.bytes > LONGEST_TEXT };
-    } finally {
-      await handle.close();
+      file = browser.file(ref);
+    } catch {
+      return { state: 'gone' };
     }
+    return mayRead(file) ? follow(file.path, known) : { state: 'new' };
   },
   sessionFiles: async (projectId, sessionId) => (await library.files(projectId)).filter((one) => one.sessionId === sessionId),
   suggest: (projectId) => library.suggest(projectId),

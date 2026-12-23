@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import yauzl from 'yauzl';
 import yazl from 'yazl';
 import { bench, openLibrary, read, snapshot, there, type Bench } from './help.ts';
+import { keyLike } from '../src/core/config-file.ts';
 import { backup, backupSizes, previewRestore, restore, translateFolder } from '../src/core/backup.ts';
 import { folderName } from '../src/core/paths.ts';
 import { formatBytes } from '../src/shared/format.ts';
@@ -16,6 +18,13 @@ const save = async (b: Bench, options: Partial<BackupOptions> = {}): Promise<str
   await backup(b.library, { ...everything, ...options }, file, 'test');
   return file;
 };
+const entries = (file: string): Promise<string[]> => new Promise((resolve, reject) => yauzl.open(file, (error, zip) => {
+  if (error) return reject(error);
+  const names: string[] = [];
+  zip.on('entry', (entry: yauzl.Entry) => names.push(entry.fileName));
+  zip.on('end', () => resolve(names));
+  zip.on('error', reject);
+}));
 
 test('a full backup restores on another computer with another home folder', async (t) => {
   const here = await bench(t);
@@ -40,13 +49,35 @@ test('a full backup restores on another computer with another home folder', asyn
   const tide = path.join(home, 'code', 'tide-clock');
   assert.equal(library.project(folderName(tide)).folder, tide);
   const config = JSON.parse(await read(library.at.configFile));
-  assert.deepEqual(config.projects[tide].mcpServers, { tides: { command: 'tides-mcp' } });
-  assert.equal(config.projects[tide].hasTrustDialogAccepted, undefined, 'the other computer decides on trust itself');
+  const settings = config.projects[keyLike(tide, undefined)];
+  assert.deepEqual(settings.mcpServers, { tides: { command: 'tides-mcp' } });
+  assert.equal(settings.hasTrustDialogAccepted, undefined, 'the other computer decides on trust itself');
   assert.ok(await there(path.join(env.CLAUDE_CONFIG_DIR, 'CLAUDE.md')));
   const original = here.library.conversations(folderName(here.code('tide-clock')))[0]!;
   const restored = library.conversations(folderName(tide))[0]!;
   assert.equal(await read(restored.path), await read(original.path), 'transcripts arrive byte for byte');
   assert.ok(Math.abs(restored.modified - original.modified) < 2000, 'and keep their dates');
+});
+
+test('leaves sign-in data out, wherever it lies', async (t) => {
+  const b = await bench(t);
+  const id = folderName(b.code('tide-clock'));
+  const pad = b.library.conversations(id).find((one) => one.scratchpad)!.scratchpad!;
+  const before = await backupSizes(b.library, everything);
+  const skill = path.join(b.configDir, 'skills', 'mine');
+  for (const folder of [path.join(pad, 'config'), path.join(pad, 'check', 'node_modules', 'left-pad'), skill]) {
+    await fsp.mkdir(folder, { recursive: true });
+    for (const name of ['.credentials.json', '.credentials.json.bak', '.claude.json']) await fsp.writeFile(path.join(folder, name), '{"accessToken":"sk-secret"}');
+  }
+  await b.look();
+  assert.deepEqual((await backupSizes(b.library, everything)).scratchpads, before.scratchpads, 'and does not count it');
+  const file = await save(b);
+  const names = await entries(file);
+  assert.ok(names.some((one) => one.endsWith('left-pad/index.js')));
+  assert.deepEqual(names.filter((one) => /credentials|\.claude\.json/.test(one)), []);
+  const { manifest } = await previewRestore(b.library, file);
+  assert.equal(manifest.files, names.length - 2, 'all but the two descriptions');
+  assert.equal(manifest.projects.reduce((sum, one) => sum + one.scratchpadFiles, 0), before.scratchpads.files);
 });
 
 test('adding leaves what is here alone; replacing sets it aside; both can be undone', async (t) => {
@@ -101,7 +132,7 @@ test('a project backup can go to a different folder beside the original', async 
   const [original] = b.library.conversations(id);
   assert.notEqual(copy?.sessionId, original?.sessionId, 'two projects never write to one conversation');
   assert.equal(b.library.project(folderName(b.code('river-map'))).notes, 4);
-  assert.equal(b.library.project(folderName(b.code('river-map'))).files, 2);
+  assert.equal(b.library.project(folderName(b.code('river-map'))).files, 3);
 });
 
 test('one conversation on its own', async (t) => {
@@ -110,7 +141,7 @@ test('one conversation on its own', async (t) => {
   const session = b.library.conversations(id)[0]!;
   const file = await save(b, { scope: { kind: 'session', projectId: id, sessionId: session.sessionId } });
   const { manifest } = await previewRestore(b.library, file);
-  assert.deepEqual(manifest.projects.map((one) => [one.sessions.map((s) => s.title), one.notes, one.scratchpadFiles]), [[['Fix the spring tide drift'], 0, 6]]);
+  assert.deepEqual(manifest.projects.map((one) => [one.sessions.map((s) => s.title), one.notes, one.scratchpadFiles]), [[['Fix the spring tide drift'], 0, 37]]);
 });
 
 test('a shared memory is backed up as real notes when it travels alone', async (t) => {

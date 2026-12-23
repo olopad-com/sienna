@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { BackupScope, BackupSizes, Outcome } from '../../core/types.ts';
   import { count, formatBytes } from '../../shared/format.ts';
   import { host, service } from '../api.svelte.ts';
-  import Bar from '../parts/Bar.svelte';
+  import Archive from '@lucide/svelte/icons/archive';
+  import Head from '../parts/Head.svelte';
   import Check from '../parts/Check.svelte';
   import Progress from '../parts/Progress.svelte';
   import { store } from '../store.svelte.ts';
@@ -11,7 +12,7 @@
   let { scope }: { scope: BackupScope } = $props();
   const all = $derived(scope.kind === 'everything');
   const session = $derived(scope.kind === 'session' ? store.lists?.conversations.find((one) => one.sessionId === scope.sessionId)?.title : undefined);
-  const title = $derived(scope.kind === 'everything' ? 'Back up everything' : scope.kind === 'project' ? `Back up ${store.name(scope.projectId)}` : 'Back up one conversation');
+  const name = $derived(scope.kind === 'everything' ? 'Back up everything' : scope.kind === 'project' ? `Back up ${store.name(scope.projectId)}` : 'Back up one conversation');
   let notes = $state(true);
   let conversations = $state(true);
   let scratchpads = $state(true);
@@ -20,6 +21,7 @@
   let sizes = $state.raw<BackupSizes | null>(null);
   let working = $state(false);
   let saved = $state.raw<Outcome | null>(null);
+  let title: HTMLElement | undefined = $state();
 
   const options = $derived({ scope, conversations, scratchpads, dependencies, personal: personal && all });
   $effect(() => {
@@ -42,12 +44,14 @@
       saved = await service.backup(options, to);
     });
     working = false;
+    if (!saved) return;
+    await tick();
+    title?.focus();
   }
 </script>
 
-<Bar {...scope.kind === 'everything' ? {} : { projectId: scope.projectId }} />
+<Head large bind:heading={title} kind={{ tone: 'other', icon: Archive }} title={saved ? saved.title : name} {...scope.kind === 'everything' ? {} : { projectId: scope.projectId }} />
 <article>
-  <h1>{saved ? saved.title : title}</h1>
   {#if saved}
     <p class="soft lead">{saved.detail}. Every file was read back and compared with the original.</p>
     <p class="path file">{store.tidy(saved.file ?? '')}</p>
@@ -79,12 +83,13 @@
 </footer>
 
 <style>
-  article { flex: 1; overflow-y: auto; padding: 12px 40px 28px 34px; }
-  .lead { margin: 8px 0 18px; max-width: 62ch; }
+  article { flex: 1; overflow-y: auto; padding: 24px 40px 28px 86px; }
+  .lead { margin: 0 0 18px; max-width: 62ch; }
   .checks { display: grid; gap: 2px; margin: 0 -14px; max-width: 720px; }
   .note { max-width: 66ch; margin-top: 18px; }
   .file { background: var(--raised); border-radius: 8px; padding: 14px 18px; margin-bottom: 18px; font-size: 16px; }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 34px 20px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
   footer .small { margin-left: 6px; }
+  @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
   @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
 </style>
