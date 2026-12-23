@@ -1,0 +1,43 @@
+appId: com.olopad.sienna
+productName: Sienna
+copyright: Copyright © 2026 OloPad
+directories: { output: release, buildResources: build }
+# Everything the app needs is bundled into dist; node_modules stays out.
+files: [dist/**, package.json, '!node_modules']
+asar: true
+# The newer AppImage format starts without the old FUSE library, which Ubuntu no longer installs.
+toolsets: { appimage: 1.0.3 }
+electronLanguages: [en-US]
+publish: { provider: github, owner: olopad-com, repo: sienna, releaseType: draft }
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+linux:
+  target: [{ target: AppImage, arch: [x64, arm64] }, { target: deb, arch: [x64, arm64] }]
+  category: Development
+  syncDesktopName: true
+  synopsis: Scratchpad and memory manager for Claude Code
+  maintainer: OloPad <support@olopad.com>
+  icon: build/icon.png
+  artifactName: Sienna-${version}-linux-${arch}.${ext}
+win:
+  target: [{ target: portable, arch: [x64, arm64] }]
+  icon: build/icon.png
+  artifactName: Sienna-${version}-windows-${arch}.${ext}
+# One file for each kind of processor, without a third that holds both.
+portable: { buildUniversalInstaller: false }
+mac:
+  target: [{ target: dmg, arch: [universal] }]
+  category: public.app-category.developer-tools
+  icon: build/icon-mac.png
+  artifactName: Sienna-${version}-mac.${ext}
+  # Signed on the spot, without an Apple certificate. Apple silicon refuses to start anything that is not signed at all.
+  identity: '-'
+  hardenedRuntime: false
+  # The other systems get these two from electron-builder itself.
+  extraResources:
+    - { from: node_modules/electron/dist/LICENSE, to: LICENSE.electron.txt }
+    - { from: node_modules/electron/dist/LICENSES.chromium.html, to: LICENSES.chromium.html }

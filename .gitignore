@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+.impeccable/review/
+.impeccable/mocks/
+*.sienna
+# Its licence does not allow passing the font on in a repository; `npm run build` fetches it.
+src/ui/fonts/*.woff2

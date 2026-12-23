@@ -1,0 +1,88 @@
+@font-face { font-family: Switzer; font-weight: 400; src: url('./fonts/switzer-400.woff2') format('woff2'); }
+@font-face { font-family: Switzer; font-weight: 500; src: url('./fonts/switzer-500.woff2') format('woff2'); }
+@font-face { font-family: Switzer; font-weight: 600; src: url('./fonts/switzer-600.woff2') format('woff2'); }
+@font-face { font-family: Switzer; font-weight: 700; src: url('./fonts/switzer-700.woff2') format('woff2'); }
+
+:root {
+  color-scheme: dark;
+  --ground: #0b0d10;
+  --surface: #121519;
+  --raised: #191d22;
+  --hover: #21262c;
+  --rule: #2b3138;
+  --ink: #eef1f3;
+  --soft: #a7afb6;
+  --muted: #8d959d;
+  --reading: #d5dade;
+  --off: #6a727a;
+  --accent: #d97757;
+  --accent-hover: #e58b6d;
+  --on-accent: #1c0c05;
+  --chosen: #33211b;
+  --chosen-soft: #d3b5a9;
+  --warn: #f2b95e;
+  --danger: #ff5d6c;
+  --danger-hover: #ff7884;
+  --danger-soft: #ffa3ab;
+  --on-danger: #21040a;
+  --float: 0 12px 32px rgb(0 0 0 / 0.45);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+  font: 400 15px/1.5 Switzer, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); overflow: hidden; accent-color: var(--accent); caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
+::selection { background: rgb(217 119 87 / 0.38); }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb { background: var(--rule); background-clip: content-box; border: 3px solid transparent; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--off); }
+::-webkit-scrollbar-corner { background: transparent; }
+::highlight(found) { background: rgb(217 119 87 / 0.34); color: var(--ink); }
+
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+button { background: none; border: 0; padding: 0; text-align: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
+h1:focus { outline: none; }
+h1 { font-size: 28px; line-height: 1.15; letter-spacing: -0.03em; }
+h2 { font-size: 18px; line-height: 1.3; letter-spacing: -0.015em; }
+p { text-wrap: pretty; }
+svg.lucide { flex: none; }
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 8px;
+  background: var(--raised); color: var(--ink); font-weight: 600; white-space: nowrap; transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.button:hover:not(:disabled) { background: var(--hover); }
+.button:active:not(:disabled) { background: var(--rule); }
+.button.on-raised { background: var(--hover); }
+.button.on-raised:hover:not(:disabled) { background: var(--rule); }
+.button.primary { background: var(--accent); color: var(--on-accent); }
+.button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.button.primary:active:not(:disabled) { background: var(--accent); }
+.button.danger { background: var(--danger); color: var(--on-danger); }
+.button.danger:hover:not(:disabled) { background: var(--danger-hover); }
+.button.quiet { background: none; color: var(--soft); padding: 0 10px; }
+.button.quiet:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+.button.icon { width: 36px; padding: 0; }
+.button:disabled { background: var(--raised); color: var(--off); }
+.link { color: var(--accent); font-weight: 600; border-radius: 4px; text-decoration: none; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+.soft { color: var(--soft); }
+.muted { color: var(--muted); }
+.small { font-size: 14px; }
+.path { overflow-wrap: anywhere; }
+.one-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@keyframes breathe { 50% { opacity: 0.45; } }
+.wait { background: var(--raised); border-radius: 8px; animation: breathe 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::view-transition-group(*) { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

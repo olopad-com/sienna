@@ -1,0 +1,483 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-23T14:56:09Z",
+  "title": "Design System: Sienna",
+  "extensions": {
+    "colorMeta": {
+      "sienna": {
+        "role": "primary",
+        "displayName": "Sienna",
+        "canonical": "#d97757",
+        "tonalRamp": [
+          "oklch(15% 0.044 39)",
+          "oklch(26% 0.069 39)",
+          "oklch(38% 0.093 39)",
+          "oklch(49% 0.118 39)",
+          "oklch(61% 0.118 39)",
+          "oklch(72% 0.093 39)",
+          "oklch(84% 0.069 39)",
+          "oklch(95% 0.044 39)"
+        ]
+      },
+      "sienna-light": {
+        "role": "primary",
+        "displayName": "Light Sienna",
+        "canonical": "#e58b6d",
+        "tonalRamp": [
+          "oklch(15% 0.039 39)",
+          "oklch(26% 0.062 39)",
+          "oklch(38% 0.085 39)",
+          "oklch(49% 0.107 39)",
+          "oklch(61% 0.107 39)",
+          "oklch(72% 0.085 39)",
+          "oklch(84% 0.062 39)",
+          "oklch(95% 0.039 39)"
+        ]
+      },
+      "on-sienna": {
+        "role": "primary",
+        "displayName": "On Sienna",
+        "canonical": "#1c0c05",
+        "tonalRamp": [
+          "oklch(15% 0.011 47)",
+          "oklch(26% 0.017 47)",
+          "oklch(38% 0.023 47)",
+          "oklch(49% 0.029 47)",
+          "oklch(61% 0.029 47)",
+          "oklch(72% 0.023 47)",
+          "oklch(84% 0.017 47)",
+          "oklch(95% 0.011 47)"
+        ]
+      },
+      "chosen": {
+        "role": "primary",
+        "displayName": "Clay Shadow",
+        "canonical": "#33211b",
+        "tonalRamp": [
+          "oklch(15% 0.010 39)",
+          "oklch(26% 0.016 39)",
+          "oklch(38% 0.022 39)",
+          "oklch(49% 0.027 39)",
+          "oklch(61% 0.027 39)",
+          "oklch(72% 0.022 39)",
+          "oklch(84% 0.016 39)",
+          "oklch(95% 0.010 39)"
+        ]
+      },
+      "chosen-soft": {
+        "role": "primary",
+        "displayName": "Clay Dust",
+        "canonical": "#d3b5a9",
+        "tonalRamp": [
+          "oklch(15% 0.013 43)",
+          "oklch(26% 0.020 43)",
+          "oklch(38% 0.028 43)",
+          "oklch(49% 0.035 43)",
+          "oklch(61% 0.035 43)",
+          "oklch(72% 0.028 43)",
+          "oklch(84% 0.020 43)",
+          "oklch(95% 0.013 43)"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#0b0d10",
+        "tonalRamp": [
+          "oklch(15% 0.002 258)",
+          "oklch(26% 0.004 258)",
+          "oklch(38% 0.005 258)",
+          "oklch(49% 0.007 258)",
+          "oklch(61% 0.007 258)",
+          "oklch(72% 0.005 258)",
+          "oklch(84% 0.004 258)",
+          "oklch(95% 0.002 258)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#121519",
+        "tonalRamp": [
+          "oklch(15% 0.003 256)",
+          "oklch(26% 0.005 256)",
+          "oklch(38% 0.007 256)",
+          "oklch(49% 0.008 256)",
+          "oklch(61% 0.008 256)",
+          "oklch(72% 0.007 256)",
+          "oklch(84% 0.005 256)",
+          "oklch(95% 0.003 256)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#191d22",
+        "tonalRamp": [
+          "oklch(15% 0.004 254)",
+          "oklch(26% 0.006 254)",
+          "oklch(38% 0.008 254)",
+          "oklch(49% 0.010 254)",
+          "oklch(61% 0.010 254)",
+          "oklch(72% 0.008 254)",
+          "oklch(84% 0.006 254)",
+          "oklch(95% 0.004 254)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover",
+        "canonical": "#21262c",
+        "tonalRamp": [
+          "oklch(15% 0.004 253)",
+          "oklch(26% 0.007 253)",
+          "oklch(38% 0.010 253)",
+          "oklch(49% 0.012 253)",
+          "oklch(61% 0.012 253)",
+          "oklch(72% 0.010 253)",
+          "oklch(84% 0.007 253)",
+          "oklch(95% 0.004 253)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#2b3138",
+        "tonalRamp": [
+          "oklch(15% 0.005 252)",
+          "oklch(26% 0.008 252)",
+          "oklch(38% 0.011 252)",
+          "oklch(49% 0.014 252)",
+          "oklch(61% 0.014 252)",
+          "oklch(72% 0.011 252)",
+          "oklch(84% 0.008 252)",
+          "oklch(95% 0.005 252)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#eef1f3",
+        "tonalRamp": [
+          "oklch(15% 0.001 236)",
+          "oklch(26% 0.002 236)",
+          "oklch(38% 0.003 236)",
+          "oklch(49% 0.004 236)",
+          "oklch(61% 0.004 236)",
+          "oklch(72% 0.003 236)",
+          "oklch(84% 0.002 236)",
+          "oklch(95% 0.001 236)"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft Ink",
+        "canonical": "#a7afb6",
+        "tonalRamp": [
+          "oklch(15% 0.005 244)",
+          "oklch(26% 0.007 244)",
+          "oklch(38% 0.010 244)",
+          "oklch(49% 0.012 244)",
+          "oklch(61% 0.012 244)",
+          "oklch(72% 0.010 244)",
+          "oklch(84% 0.007 244)",
+          "oklch(95% 0.005 244)"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#8d959d",
+        "tonalRamp": [
+          "oklch(15% 0.005 248)",
+          "oklch(26% 0.008 248)",
+          "oklch(38% 0.011 248)",
+          "oklch(49% 0.014 248)",
+          "oklch(61% 0.014 248)",
+          "oklch(72% 0.011 248)",
+          "oklch(84% 0.008 248)",
+          "oklch(95% 0.005 248)"
+        ]
+      },
+      "ink-reading": {
+        "role": "neutral",
+        "displayName": "Reading Ink",
+        "canonical": "#d5dade",
+        "tonalRamp": [
+          "oklch(15% 0.003 242)",
+          "oklch(26% 0.004 242)",
+          "oklch(38% 0.006 242)",
+          "oklch(49% 0.007 242)",
+          "oklch(61% 0.007 242)",
+          "oklch(72% 0.006 242)",
+          "oklch(84% 0.004 242)",
+          "oklch(95% 0.003 242)"
+        ]
+      },
+      "ink-off": {
+        "role": "neutral",
+        "displayName": "Off Ink",
+        "canonical": "#6a727a",
+        "tonalRamp": [
+          "oklch(15% 0.005 248)",
+          "oklch(26% 0.008 248)",
+          "oklch(38% 0.011 248)",
+          "oklch(49% 0.014 248)",
+          "oklch(61% 0.014 248)",
+          "oklch(72% 0.011 248)",
+          "oklch(84% 0.008 248)",
+          "oklch(95% 0.005 248)"
+        ]
+      },
+      "lost": {
+        "role": "state",
+        "displayName": "Lost Amber",
+        "canonical": "#f2b95e",
+        "tonalRamp": [
+          "oklch(15% 0.042 77)",
+          "oklch(26% 0.066 77)",
+          "oklch(38% 0.090 77)",
+          "oklch(49% 0.114 77)",
+          "oklch(61% 0.114 77)",
+          "oklch(72% 0.090 77)",
+          "oklch(84% 0.066 77)",
+          "oklch(95% 0.042 77)"
+        ]
+      },
+      "danger": {
+        "role": "state",
+        "displayName": "Danger",
+        "canonical": "#ff5d6c",
+        "tonalRamp": [
+          "oklch(15% 0.065 18)",
+          "oklch(26% 0.103 18)",
+          "oklch(38% 0.140 18)",
+          "oklch(49% 0.178 18)",
+          "oklch(61% 0.178 18)",
+          "oklch(72% 0.140 18)",
+          "oklch(84% 0.103 18)",
+          "oklch(95% 0.065 18)"
+        ]
+      },
+      "danger-light": {
+        "role": "state",
+        "displayName": "Light Danger",
+        "canonical": "#ff7884",
+        "tonalRamp": [
+          "oklch(15% 0.055 17)",
+          "oklch(26% 0.086 17)",
+          "oklch(38% 0.118 17)",
+          "oklch(49% 0.149 17)",
+          "oklch(61% 0.149 17)",
+          "oklch(72% 0.118 17)",
+          "oklch(84% 0.086 17)",
+          "oklch(95% 0.055 17)"
+        ]
+      },
+      "danger-soft": {
+        "role": "state",
+        "displayName": "Soft Danger",
+        "canonical": "#ffa3ab",
+        "tonalRamp": [
+          "oklch(15% 0.037 14)",
+          "oklch(26% 0.057 14)",
+          "oklch(38% 0.078 14)",
+          "oklch(49% 0.099 14)",
+          "oklch(61% 0.099 14)",
+          "oklch(72% 0.078 14)",
+          "oklch(84% 0.057 14)",
+          "oklch(95% 0.037 14)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The title of what is open, once per page."
+      },
+      "path": {
+        "displayName": "Path",
+        "purpose": "The old and the new folder when a project is carried."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sections inside a page."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Notes and conversations."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything that is read."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Counts, dates and second lines."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "File contents and commands."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 12px 32px rgb(0 0 0 / 0.45)",
+        "purpose": "Dialogs and toasts only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Every transition."
+      },
+      {
+        "name": "change",
+        "value": "160ms",
+        "purpose": "Colour under the pointer."
+      },
+      {
+        "name": "arrive",
+        "value": "280ms to 650ms",
+        "purpose": "Dialogs, toasts, and the counts that move to the new path."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "smallest",
+        "value": "900px"
+      },
+      {
+        "name": "narrow",
+        "value": "1000px"
+      },
+      {
+        "name": "medium",
+        "value": "1140px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one action of a screen. It names what it acts on.",
+      "html": "<button class=\"ds-primary\">Move to harbour-clock</button>",
+      "css": ".ds-primary { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #d97757; color: #1c0c05; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1);  } .ds-primary:hover { background: #e58b6d; } .ds-primary:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
+    },
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Every other action.",
+      "html": "<button class=\"ds-button\">Restore</button>",
+      "css": ".ds-button { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #191d22; color: #eef1f3; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1);  } .ds-button:hover { background: #21262c; } .ds-button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "The way out, or the least important action.",
+      "html": "<button class=\"ds-quiet\">Cancel</button>",
+      "css": ".ds-quiet { font-family: Switzer, system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: #a7afb6; font-weight: 600; font-size: 15px; cursor: pointer; transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1); padding: 0 10px; } .ds-quiet:hover { background: #191d22; } .ds-quiet:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Finds anything Claude wrote down.",
+      "html": "<label class=\"ds-search\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input placeholder=\"Find anything Claude wrote down\"></label>",
+      "css": ".ds-search { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 14px 0 22px; background: #121519; border-radius: 16px; color: #8d959d; } .ds-search:focus-within { box-shadow: inset 0 0 0 2px #d97757; } .ds-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: #eef1f3; font: inherit; font-size: 21px; letter-spacing: -0.02em; } .ds-search input::placeholder { color: #8d959d; }"
+    },
+    {
+      "name": "Navigation Row",
+      "kind": "nav",
+      "description": "A kind or a project, with its count.",
+      "html": "<nav class=\"ds-nav\"><button aria-current=\"true\">Everything<span>42</span></button><button>Memory notes<span>23</span></button></nav>",
+      "css": ".ds-nav { display: grid; gap: 2px; width: 220px; } .ds-nav button { font-family: Switzer, system-ui, sans-serif; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: #a7afb6; font-weight: 500; font-size: 15px; cursor: pointer; } .ds-nav span { margin-left: auto; color: #8d959d; font-size: 14px; font-weight: 400; } .ds-nav button:hover { background: #121519; color: #eef1f3; } .ds-nav [aria-current] { background: #191d22; color: #eef1f3; font-weight: 600; } .ds-nav button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
+    },
+    {
+      "name": "Result Row",
+      "kind": "custom",
+      "refersTo": "row-selected",
+      "description": "Something Claude wrote; the open one is on Clay Shadow.",
+      "html": "<div class=\"ds-results\"><button aria-current=\"true\"><b>Who to ask about buoys</b><i>12 Mar</i><span>harbour-map: Call the harbour office before noon</span></button><button><b>Visitors read it from 6 metres</b><i>10 Mar</i><span>tide-clock: Minimum digit height and contrast</span></button></div>",
+      "css": ".ds-results { display: grid; width: 380px; } .ds-results button { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: #eef1f3; font-size: 15px; text-align: left; cursor: pointer; } .ds-results b { font-weight: 600; } .ds-results :is(i, span) { font-style: normal; font-size: 14px; color: #8d959d; } .ds-results span { grid-column: 1 / -1; } .ds-results button:hover { background: #191d22; } .ds-results [aria-current], .ds-results [aria-current]:hover { background: #33211b; } .ds-results [aria-current] :is(i, span) { color: #d3b5a9; } .ds-results button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; outline-offset: -2px; }"
+    },
+    {
+      "name": "Record Rows",
+      "kind": "card",
+      "refersTo": "record-row",
+      "description": "What happened, what will happen, what is kept.",
+      "html": "<ul class=\"ds-records\"><li><b>7 notes moved</b><span>Claude reads them at the start of the next session.</span></li><li><b>3 conversations moved</b><span>You can resume them from the new folder.</span></li></ul>",
+      "css": ".ds-records { font-family: Switzer, system-ui, sans-serif; list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 15px; } .ds-records li { display: grid; grid-template-columns: minmax(170px, 34%) 1fr; gap: 2px 20px; padding: 10px 16px; border-radius: 8px; background: #191d22; color: #a7afb6; } .ds-records b { font-weight: 600; color: #eef1f3; }"
+    },
+    {
+      "name": "Path Panel",
+      "kind": "custom",
+      "refersTo": "path-panel",
+      "description": "The old folder above the new one, with only the changed part lit and what travels in between.",
+      "html": "<dl class=\"ds-paths\"><dt>From</dt><dd>~/code/<b class=\"ds-old\">tide-clock</b></dd><dd class=\"ds-load\"><span><b>7</b> notes</span><span><b>3</b> conversations</span></dd><dt>To</dt><dd>~/code/<b class=\"ds-new\">harbour-clock</b></dd></dl>",
+      "css": ".ds-paths { font-family: Switzer, system-ui, sans-serif; display: grid; grid-template-columns: 44px 1fr; gap: 10px 12px; align-items: baseline; margin: 0; padding: 20px 24px; border-radius: 16px; background: #191d22; } .ds-paths dt { color: #8d959d; font-size: 14px; } .ds-paths dd { margin: 0; font-size: 21px; line-height: 1.35; letter-spacing: -0.02em; color: #8d959d; } .ds-paths b { font-weight: 600; } .ds-paths .ds-old { color: #f2b95e; } .ds-paths .ds-new { color: #d97757; } .ds-paths .ds-load { grid-column: 2; display: flex; gap: 20px; font-size: 15px; letter-spacing: 0; color: #a7afb6; } .ds-load b { color: #eef1f3; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Workbench",
+    "overview": "Sienna is OloPad's operating-screen system with one change: the accent is sienna instead of cyan. It is a tool for short visits. Someone opens it to find something, to rescue a project whose folder was renamed, or to take a backup, and then goes back to work. So the interface stays dark, flat and still, and lets the notes, conversations and pictures Claude left be the most colourful things on it.\n\nDepth comes from steps in tone, never from lines or shadows. Colour is information: sienna says \"this is where you are\" or \"this is what to press\", amber says a project lost its folder, red says something will be deleted or has failed. If none of these applies, there is no colour.",
+    "keyCharacteristics": [
+      "One search field above everything; the columns below are filters on it.",
+      "Near-black ground with four tone steps, no borders, no gradients, no glow.",
+      "One family, Switzer, in four weights. Nothing smaller than 14px.",
+      "Rows and controls have 8px corners, panels 16px.",
+      "Old and new paths set one above the other, with only the changed part lit."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Rule",
+        "body": "Sienna appears only on the primary action, the selection, links, focus and the changed part of a path. A screen has one primary action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Is Not A Warning Colour Rule",
+        "body": "Amber means Claude can't find something where it should be. Remarks and notes stay in Soft Ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Fourteen Rule",
+        "body": "No text is smaller than 14px.",
+        "section": "typography"
+      },
+      {
+        "name": "The Plain Heading Rule",
+        "body": "Group names are ordinary words in Muted Ink. No capitals, no spacing, no numbering.",
+        "section": "typography"
+      },
+      {
+        "name": "The Change The Tone Rule",
+        "body": "If two areas need separating, change the tone, not the edge.",
+        "section": "elevation & depth"
+      },
+      {
+        "name": "The One Step Up Rule",
+        "body": "A control on a Raised row is filled with Hover, so it stays visible.",
+        "section": "elevation & depth"
+      }
+    ],
+    "dos": [
+      "Do say what a button does with the name of the thing it does it to.",
+      "Do show exactly what will run, in Code, before restoring something that lets Claude Code run programs.",
+      "Do put the project's name first on the second line of a row, at every width.",
+      "Do use the four tone steps in order: Ground, Surface, Raised, Hover."
+    ],
+    "donts": [
+      "Don't use borders, glows, gradients or resting shadows to separate things.",
+      "Don't use Sienna for a heading, an icon at rest or a background area.",
+      "Don't use red for anything but deletion and failure.",
+      "Don't set text under 14px, or labels in capitals.",
+      "Don't close a dialog because a drag that began inside it ended outside."
+    ]
+  }
+}

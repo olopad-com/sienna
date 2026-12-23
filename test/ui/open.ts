@@ -1,0 +1,50 @@
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { makeSample, type Sample } from '../../scripts/sample-library.ts';
+
+export interface Opened {
+  app: ElectronApplication;
+  page: Page;
+  sample: Sample;
+  root: string;
+  /** What the page complained about. A clean run leaves it empty. */
+  complaints: string[];
+  /** Answers the next system dialog, which a test can't click. */
+  answer: (path: string | null) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+/** Opens the built app on an invented library, off screen unless SIENNA_SHOW is set. */
+export async function open(options: { width?: number; height?: number; prepare?: (sample: Sample) => Promise<void>; binary?: string } = {}): Promise<Opened> {
+  const root = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'sienna-ui-')));
+  const sample = await makeSample(path.join(root, 'sample'));
+  await options.prepare?.(sample);
+  const data = path.join(root, 'app-data');
+  await fsp.mkdir(data, { recursive: true });
+  await fsp.writeFile(path.join(data, 'window.json'), JSON.stringify({ width: options.width ?? 1440, height: options.height ?? 900 }));
+  const hidden = process.platform === 'linux' && !process.env.SIENNA_SHOW ? ['--ozone-platform=headless', '--ozone-override-screen-size=2000,1300'] : [];
+  // Set by VS Code's terminal, and it would turn Electron into plain Node.
+  const { ELECTRON_RUN_AS_NODE: _, ...inherited } = process.env as Record<string, string>;
+  const app = await _electron.launch({
+    ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : ['.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(5000);
+  const complaints: string[] = [];
+  page.on('console', (message) => ['error', 'warning'].includes(message.type()) && complaints.push(message.text()));
+  page.on('pageerror', (error) => complaints.push(error.message));
+  await page.waitForSelector('section [data-row], main h1');
+  return {
+    app, page, sample, root, complaints,
+    answer: (file) => app.evaluate(({ dialog }, answer) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: answer === null, filePaths: answer === null ? [] : [answer] });
+      dialog.showSaveDialog = () => Promise.resolve({ canceled: answer === null, filePath: answer ?? '' });
+    }, file),
+    close: async () => {
+      await app.close().catch(() => undefined); // It may have closed itself.
+      await fsp.rm(root, { recursive: true, force: true });
+    },
+  };
+}

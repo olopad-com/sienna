@@ -1,0 +1,336 @@
+/** Small file-system helpers. Nothing here follows a link it was not told to follow. */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { FileLook } from './types.ts';
+
+export interface Entry {
+  /** Relative to the walked root, with forward slashes. */
+  file: string;
+  path: string;
+  bytes: number;
+  modified: number;
+  mode: number;
+  link: string | null;
+}
+
+export interface Bundle {
+  file: string;
+  path: string;
+  files: number;
+  bytes: number;
+  modified: number;
+}
+
+/** Folders of downloaded or generated files, which can be fetched again. */
+const DEPENDENCY_FOLDERS = new Set([
+  'node_modules', '.venv', 'venv', '__pycache__', '.pnpm-store', '.gradle', '.m2', '.next', '.nuxt', '.angular', '.turbo', '.terraform',
+]);
+
+/** Names that only mean "downloaded" when the matching package file sits beside them. */
+const DEPENDENCY_FOLDERS_BESIDE: Record<string, string[]> = {
+  vendor: ['composer.json', 'go.mod', 'Gemfile'],
+  target: ['Cargo.toml', 'pom.xml'],
+};
+
+const isDependencyFolder = (name: string, siblings: Set<string>): boolean =>
+  DEPENDENCY_FOLDERS.has(name) || (DEPENDENCY_FOLDERS_BESIDE[name]?.some((file) => siblings.has(file)) ?? false);
+
+export async function exists(file: string): Promise<boolean> {
+  return fsp.lstat(file).then(() => true, () => false);
+}
+
+/** The same, but sure: only "there is no such file" counts as no. A file that can't be looked at right now is not gone. */
+export async function present(file: string): Promise<boolean> {
+  return fsp.lstat(file).then(() => true, orIfMissing(false));
+}
+
+/** For `.catch`: a value for what isn't there, while every other error goes on. */
+export const orIfMissing = <T>(value: T) => (error: unknown): T => {
+  if (['ENOENT', 'ENOTDIR'].includes(codeOf(error))) return value;
+  throw error;
+};
+
+export async function isFolder(file: string): Promise<boolean> {
+  return fsp.stat(file).then((stat) => stat.isDirectory(), () => false);
+}
+
+export async function listFolder(folder: string): Promise<fs.Dirent[]> {
+  return fsp.readdir(folder, { withFileTypes: true }).catch(() => []);
+}
+
+/** Every file below a folder. With `bundle`, dependency folders come back as one entry each. */
+export async function walk(root: string, options: { bundle?: boolean } = {}): Promise<{ files: Entry[]; bundles: Bundle[] }> {
+  const files: Entry[] = [];
+  const bundles: Bundle[] = [];
+
+  // This runs in a process of its own, where asking the disk directly is ten times
+  // faster than a promise per file. It steps aside often enough to answer other requests.
+  let rested = Date.now();
+  async function visit(folder: string, prefix: string): Promise<void> {
+    if (Date.now() - rested > 25) {
+      await new Promise((resolve) => setImmediate(resolve));
+      rested = Date.now();
+    }
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return; // Not there, or not ours to read.
+    }
+    const names = new Set(entries.map((entry) => entry.name));
+    const folders: (() => Promise<void>)[] = [];
+    for (const entry of entries) {
+      const full = path.join(folder, entry.name);
+      const file = prefix + entry.name;
+      if (entry.isDirectory()) {
+        folders.push(() => (options.bundle && isDependencyFolder(entry.name, names) ? bundleUp(full, file) : visit(full, `${file}/`)));
+        continue;
+      }
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue; // sockets, pipes, devices
+      try {
+        const stat = fs.lstatSync(full);
+        const link = entry.isSymbolicLink() ? fs.readlinkSync(full) : null;
+        files.push({ file, path: full, bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, mode: stat.mode, link });
+      } catch {
+        // Deleted while we were looking: Claude Code may be running.
+      }
+    }
+    for (const next of folders) await next();
+  }
+
+  async function bundleUp(folder: string, file: string): Promise<void> {
+    const inside = await walk(folder);
+    let modified = 0;
+    let bytes = 0;
+    for (const entry of inside.files) {
+      bytes += entry.bytes;
+      if (entry.modified > modified) modified = entry.modified;
+    }
+    bundles.push({ file, path: folder, files: inside.files.length, bytes, modified });
+  }
+
+  await visit(root, '');
+  return { files, bundles };
+}
+
+const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
+const MARKDOWN = new Set(['.md', '.markdown', '.mdx']);
+const BINARY = new Set([
+  '.zip', '.gz', '.tgz', '.xz', '.bz2', '.7z', '.rar', '.tar', '.exe', '.dll', '.so', '.dylib', '.wasm', '.node', '.class', '.jar',
+  '.db', '.sqlite', '.sqlite3', '.db-wal', '.db-shm', '.db-journal', '.ldb', '.bin', '.dat', '.pyc', '.o', '.a',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp3', '.wav', '.ogg', '.mp4', '.mov', '.webm', '.avi', '.mkv',
+  '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.psd', '.heic', '.tif', '.tiff', '.raw',
+]);
+
+export function lookOf(file: string): FileLook {
+  const extension = path.extname(file).toLowerCase();
+  if (IMAGES.has(extension)) return 'image';
+  if (MARKDOWN.has(extension)) return 'markdown';
+  if (extension === '.pdf') return 'pdf';
+  return BINARY.has(extension) ? 'binary' : 'text';
+}
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? '';
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** On Windows a virus scanner can hold a file for a moment, which is no reason to give up. */
+export async function rename(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fsp.rename(from, to);
+    } catch (error) {
+      if (process.platform !== 'win32' || attempt >= 30 || !['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error))) throw error;
+      await wait(50);
+    }
+  }
+}
+
+/** Writes beside the target and renames, so a crash never leaves half a file. A link to the file stays a link. */
+export async function writeWhole(file: string, content: string | Buffer, mode?: number): Promise<void> {
+  const real = await fsp.realpath(file).catch(orIfMissing(file));
+  const temporary = unfinished(real);
+  try {
+    await fsp.rm(temporary, { force: true });
+    await fsp.writeFile(temporary, content, { flag: 'wx', flush: true, ...(mode === undefined ? {} : { mode: mode & 0o777 }) });
+    await rename(temporary, real);
+  } catch (error) {
+    await fsp.rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+/** Puts a copy of one file in the place of another, whole or not at all. */
+export async function replaceWith(source: string, file: string): Promise<void> {
+  const part = unfinished(file);
+  await remove(part);
+  await copy(source, part);
+  await settle(part);
+  await rename(part, file);
+}
+
+/** Deletes a file or folder, also one that holds read-only folders, as package caches do. */
+export async function remove(target: string): Promise<void> {
+  try {
+    await fsp.rm(target, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    if (!['EACCES', 'EPERM'].includes(codeOf(error))) throw error;
+    await unlock(target);
+    await fsp.rm(target, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+async function unlock(target: string): Promise<void> {
+  const stat = await fsp.lstat(target).catch(() => null);
+  if (!stat || stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) return void (process.platform === 'win32' && (await fsp.chmod(target, 0o600).catch(() => undefined)));
+  await fsp.chmod(target, 0o700).catch(() => undefined);
+  for (const entry of await listFolder(target)) await unlock(path.join(target, entry.name));
+}
+
+/** True when two names lead to one file or folder: `App` and `app` do on macOS and Windows. */
+export async function samePlace(a: string, b: string): Promise<boolean> {
+  const [one, two] = await Promise.all([a, b].map((file) => fsp.lstat(file, { bigint: true }).catch(() => null)));
+  return one !== null && two !== null && one !== undefined && two !== undefined && one.ino === two.ino && one.dev === two.dev && !(one.nlink > 1n && one.isFile());
+}
+
+/** Where a file or copy is built before it takes its real name. Always the same place, so that a crash leaves nothing unknown behind. */
+export const unfinished = (to: string): string => `${to}.sienna-part`;
+
+/** Folders Sienna makes hold conversations or lie in the shared temp folder, so nobody else may look inside. */
+const makeFolder = (folder: string): Promise<unknown> => fsp.mkdir(folder, { recursive: true, mode: 0o700 });
+
+/** Waits until a file, or everything in a folder, is really on the disk and survives a power cut. */
+export async function settle(target: string): Promise<void> {
+  const stat = await fsp.lstat(target);
+  if (stat.isDirectory()) {
+    const entries = await fsp.readdir(target);
+    for (let i = 0; i < entries.length; i += 32) await Promise.all(entries.slice(i, i + 32).map((name) => settle(path.join(target, name))));
+    return settleFolder(target);
+  }
+  if (!stat.isFile()) return;
+  // Windows only does this for a file opened for writing, which a read-only one refuses.
+  const handle = await fsp.open(target, process.platform === 'win32' ? 'r+' : 'r').catch(() => null);
+  await handle?.sync().finally(() => handle.close());
+}
+
+/** The same for the names in one folder. Not every system can, and Windows does it by itself. */
+async function settleFolder(folder: string): Promise<void> {
+  const handle = process.platform === 'win32' ? null : await fsp.open(folder).catch(() => null);
+  await handle?.sync().catch(() => undefined).finally(() => handle.close());
+}
+
+/**
+ * Moves a file or folder, copying when source and destination are on different
+ * drives. At every moment one of the two is complete, also after a power cut.
+ */
+export async function move(from: string, to: string): Promise<void> {
+  await makeFolder(path.dirname(to));
+  if ((await present(to)) && !(await samePlace(from, to))) throw new Error(`${to} already exists`);
+  try {
+    await rename(from, to);
+    return await Promise.all([from, to].map((one) => settleFolder(path.dirname(one)))).then(() => undefined);
+  } catch (error) {
+    if (codeOf(error) !== 'EXDEV') throw error;
+  }
+  const part = unfinished(to);
+  try {
+    await remove(part);
+    await copy(from, part);
+    await settle(part);
+    await rename(part, to);
+    await settleFolder(path.dirname(to));
+  } catch (error) {
+    await remove(part);
+    throw error;
+  }
+  try {
+    await remove(from);
+  } catch (error) {
+    // Some of it is not ours to delete: give back what is already gone.
+    await fillIn(to, from);
+    await remove(to);
+    throw new Error(`${from} can’t be moved, because part of it can’t be deleted (${codeOf(error)}).`);
+  }
+}
+
+/** `plan.md` becomes `plan-2.md` when there is another one. */
+export async function freeName(file: string): Promise<string> {
+  const { dir, name, ext } = path.parse(file);
+  let free = file;
+  for (let n = 2; await exists(free); n++) free = path.join(dir, `${name}-${n}${ext}`);
+  return free;
+}
+
+/** Copies what is missing in `to`, and leaves what is there alone, links that lead nowhere included. */
+async function fillIn(from: string, to: string): Promise<void> {
+  if (!(await present(to))) return copy(from, to);
+  if (!(await fsp.lstat(from)).isDirectory()) return;
+  for (const entry of await listFolder(from)) await fillIn(path.join(from, entry.name), path.join(to, entry.name));
+}
+
+/** Copies a file or folder. Links are copied as links; dates are kept, because Claude Code sorts by them. */
+export async function copy(from: string, to: string): Promise<void> {
+  await makeFolder(path.dirname(to));
+  await fsp.cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+}
+
+/** A link to a folder. Windows needs a junction, which works without administrator rights. */
+export async function linkFolder(target: string, at: string): Promise<void> {
+  await makeFolder(path.dirname(at));
+  await fsp.symlink(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** Every place a link leads through, one after the other, whether or not the last one exists. */
+export async function linkChain(at: string): Promise<string[]> {
+  const chain: string[] = [];
+  for (let next = at; ; chain.push(next)) {
+    const target = await fsp.readlink(next).catch(() => null);
+    if (target === null) return chain;
+    const full = path.resolve(path.dirname(next), target.replace(/^\\\\\?\\/, ''));
+    next = path.join(await realFolder(path.dirname(full)), path.basename(full));
+    if (chain.includes(next)) return chain;
+  }
+}
+
+/** A folder's real path, also when its last parts don't exist any more. */
+async function realFolder(folder: string): Promise<string> {
+  const real = await fsp.realpath(folder).catch(() => null);
+  if (real !== null || path.dirname(folder) === folder) return real ?? folder;
+  return path.join(await realFolder(path.dirname(folder)), path.basename(folder));
+}
+
+/** Removes a folder only when nothing is left in it. */
+export async function removeIfEmpty(folder: string): Promise<boolean> {
+  return fsp.rmdir(folder).then(() => true, () => false);
+}
+
+/** Removes the folders in here that hold nothing, and this one if nothing is left. */
+export async function removeEmptyFolders(folder: string): Promise<void> {
+  for (const entry of await listFolder(folder)) if (entry.isDirectory()) await removeEmptyFolders(path.join(folder, entry.name));
+  await removeIfEmpty(folder);
+}
+
+/** Compares two files, or only their first bytes. */
+export async function sameContent(a: string, b: string, first?: number): Promise<boolean> {
+  const [sizeA, sizeB] = await Promise.all([fsp.stat(a), fsp.stat(b)]);
+  if (first === undefined && sizeA.size !== sizeB.size) return false;
+  const end = first ?? sizeA.size;
+  const one = await fsp.open(a);
+  const two = await fsp.open(b);
+  try {
+    const size = 1 << 18;
+    const left = Buffer.alloc(size);
+    const right = Buffer.alloc(size);
+    for (let at = 0; at < end; ) {
+      const next = Math.min(size, end - at);
+      const [x, y] = await Promise.all([one.read(left, 0, next, at), two.read(right, 0, next, at)]);
+      if (x.bytesRead !== y.bytesRead || x.bytesRead === 0) return x.bytesRead === y.bytesRead;
+      if (!left.subarray(0, x.bytesRead).equals(right.subarray(0, y.bytesRead))) return false;
+      at += x.bytesRead;
+    }
+    return true;
+  } finally {
+    await Promise.all([one.close(), two.close()]);
+  }
+}
