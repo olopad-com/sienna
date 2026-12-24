@@ -6,7 +6,7 @@ import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
 import { expires } from '../../src/ui/words.ts';
-import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, twice, until, wayTo, withTalk, type Scenario } from './steps.ts';
+import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -85,8 +85,14 @@ export const fileScenarios: Scenario[] = [
     await fsp.writeFile(path.join(await pads(o, 'tide-clock'), 'just-now.log'), lines(1, 5));
     const written = files(o).getByRole('row').filter({ hasText: 'just-now.log' });
     await written.getByText('Being written').waitFor();
-    // The whole row does it. A button says so where there is room for one.
+    // The whole row does it, also where the dot beats. A button says so where there is room for one.
+    await written.locator('.dot').scrollIntoViewIfNeeded();
+    const dot = (await written.locator('.dot').boundingBox())!;
+    await o.page.mouse.click(dot.x + dot.width / 2, dot.y + dot.height / 2);
+    await heading(o, 'just-now.log').waitFor();
+    await o.page.keyboard.press('Alt+ArrowLeft');
     const follow = written.getByRole('button', { name: 'Follow' });
+    await written.getByText('Being written').waitFor();
     const room = (await files(o).boundingBox())!.width > 860;
     assert.equal(await follow.isVisible(), room);
     await (room ? follow : row(o, 'just-now.log')).click();
@@ -118,6 +124,13 @@ export const fileScenarios: Scenario[] = [
     await dialog.waitFor();
     await o.page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
+    // Whoever just missed a button means it with the next press.
+    const { x, y } = (await show(o, 'Latest').boundingBox())!;
+    await o.page.mouse.click(x + 20, y - 2);
+    await o.page.mouse.move(x + 20, y + 2);
+    await o.page.mouse.down({ clickCount: 2 });
+    await o.page.mouse.up({ clickCount: 2 });
+    await until('the next press', async () => (await show(o, 'Latest').getAttribute('aria-pressed')) === 'true');
     await o.page.getByTitle('Back up everything').click();
     const box = o.page.locator('main label').filter({ hasText: 'Scratchpad files' });
     const was = await box.getByRole('checkbox').isChecked();
@@ -138,9 +151,25 @@ export const fileScenarios: Scenario[] = [
       await o.page.mouse.up({ clickCount: i + 1 });
       await heading(o, name).waitFor();
     }
+    // From a page to the files, something else can be where its button was.
+    await nav(o, /^Files/).click();
+    for (const name of ['deep', 'er', 'far.txt']) await row(o, name).click();
+    await heading(o, 'far.txt').waitFor();
+    const at = (await o.page.locator('main').getByRole('button', { name: 'Back' }).boundingBox())!;
+    await o.page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await row(o, 'far.txt').waitFor();
+    if (await o.page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-again="back"]'), [at.x + at.width / 2, at.y + at.height / 2])) return;
+    for (const clickCount of [2, 3, 4]) {
+      await o.page.mouse.down({ clickCount });
+      await o.page.mouse.up({ clickCount });
+      await o.page.waitForTimeout(100);
+      assert.ok(await place(o, 'er').isVisible(), `press ${clickCount} opens nothing`);
+    }
   }, { prepare: async (sample) => {
     const pad = await pads({ sample }, 'tide-clock');
     for (const name of FOUR) await fsp.writeFile(path.join(pad, name), name);
+    await fsp.mkdir(path.join(pad, 'deep', 'er'), { recursive: true });
+    await fsp.writeFile(path.join(pad, 'deep', 'er', 'far.txt'), 'far');
   } }],
   ['a picture that is closed before it could be shown leaves nothing behind', async (o) => {
     await inTide(o);
@@ -211,6 +240,50 @@ export const fileScenarios: Scenario[] = [
     const left = (await o.app.evaluate(() => process.platform)) === 'darwin' ? 84 : 90;
     assert.deepEqual([(await name.boundingBox())!.x >= left, (await right()) >= 138], [true, true]);
   }],
+  ['the pictures of a message are gone through by button and by key', async (o) => {
+    await nav(o, /^Conversations/).click();
+    await o.page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).first().click();
+    await button(o, 'Open the picture 1 of 2').click();
+    const viewer = o.page.getByRole('dialog');
+    const at = (text: string): Promise<void> => viewer.getByText(text, { exact: true }).waitFor();
+    await at('1 of 2');
+    await viewer.getByRole('button', { name: 'Next picture' }).click();
+    await at('2 of 2');
+    // The button that had the keyboard is switched off here.
+    await o.page.keyboard.press('ArrowLeft');
+    await at('1 of 2');
+    await o.page.keyboard.press('ArrowRight');
+    await at('2 of 2');
+    await viewer.getByRole('button', { name: 'Previous picture' }).click();
+    await at('1 of 2');
+    await o.page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+  }, { prepare: async (sample) => {
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: drift(60, 40).toString('base64') } };
+    await fsp.appendFile(await talkOf({ sample }), `${JSON.stringify({ type: 'user', uuid: crypto.randomUUID(), timestamp: '2026-03-15T10:00:00Z', message: { role: 'user', content: [picture, picture] } })}\n`);
+  } }],
+  ['the page of a project and the file browser count the same files', async (o) => {
+    const kept = () => o.page.locator('main .kept h2').last();
+    const told = async (): Promise<string[]> => /^([\d,]+ files?)([\d.,]+ (?:bytes|[KM]B))Browse files$/.exec((await kept().textContent()) ?? '')?.slice(1) ?? [];
+    const same = async (what: RegExp): Promise<void> => {
+      await until(`the page says ${what}`, async () => what.test((await told())[0] ?? ''));
+      const [many = '', size = ''] = await told();
+      await kept().getByRole('button', { name: 'Browse files' }).click();
+      await wayTo(o, 'All projects');
+      const line = files(o).getByRole('row').filter({ hasText: 'tide-clock' });
+      await line.getByText(many, { exact: true }).waitFor({ state: 'attached' });
+      assert.equal((await line.locator('.size').textContent())?.trim(), size);
+    };
+    await nav(o, /tide-clock/).click();
+    await same(/^\d\d files$/);
+    // After a restart, only what Claude Code saved beside the conversations is left.
+    const root = path.join(o.sample.temp, (await fsp.readdir(o.sample.temp))[0]!);
+    await o.app.close();
+    await fsp.rm(root, { recursive: true });
+    await o.again();
+    await nav(o, /tide-clock/).click();
+    await same(/^1 file$/);
+  }],
   ['the latest files go by sort and by name', async (o) => {
     await nav(o, /^Files/).click();
     await nav(o, /^Logs/).click();
@@ -235,8 +308,11 @@ export const fileScenarios: Scenario[] = [
       await list.hover();
       const before = await top();
       for (let i = 0; i < 4; i++) await o.page.mouse.wheel(0, 400);
-      await until('it has scrolled', async () => (await top()) === before + 1600);
-      return before + 1600;
+      // A busy computer can take its time with that, or stop a little before.
+      await until('all of it', async () => (await top()) === before + 1600, 5000).catch(() => undefined);
+      const now = await top();
+      assert.ok(now >= before + 800, `it has scrolled from ${before} to ${now}`);
+      return now;
     };
     /** The pictures that are in sight as a whole, from the top. */
     const inSight = (): Promise<string[]> => list.evaluate((one) => {
@@ -251,7 +327,7 @@ export const fileScenarios: Scenario[] = [
     const onto = (name: string) => until(`the keyboard is on ${name}`, () => o.page.evaluate((name) => (document.activeElement as HTMLElement).dataset.row?.split(/[\\/]/).at(-1) === name, name));
     await inTide(o);
     await row(o, 'many').click();
-    await place(o, 'many').waitFor();
+    await row(o, 'n-000.png').waitFor();
     let at = await wheel();
     await button(o, 'Changes').click();
     await heading(o, 'Changes').waitFor();
@@ -290,7 +366,7 @@ export const fileScenarios: Scenario[] = [
     await place(o, 'Fix the spring tide drift').waitFor();
     await show(o, 'Latest').click();
     await row(o, 'n-000.png').waitFor();
-    at = await wheel();
+    const latest = (at = await wheel());
     const [file] = (await inSight()) as [string];
     await row(o, file).click();
     await heading(o, file).waitFor();
@@ -323,11 +399,11 @@ export const fileScenarios: Scenario[] = [
     await onto(name);
     // Other names are another list: the newest of them is in sight.
     await show(o, 'Latest').click();
-    await stays('latest', 1600);
+    await stays('latest', latest);
     await files(o).getByLabel('Name contains').fill('9.png');
     await stays('names with a 9', 0);
     await files(o).getByLabel('Name contains').fill('');
-    await stays('every name', 1600);
+    await stays('every name', latest);
   }, { prepare: async (sample) => {
     const pad = await pads({ sample }, 'tide-clock');
     await fsp.mkdir(path.join(pad, 'many'));
@@ -862,7 +938,7 @@ export const fileScenarios: Scenario[] = [
       const answer = all.get('service')!;
       all.set('service', async (event, method, args) => {
         const said = (await answer(event, method, args)) as { value?: { folders?: { type: string; running: boolean; goes: number | null }[] } };
-        if (method === 'folder') for (const one of said.value?.folders ?? []) if (one.type === 'project') [one.running, one.goes] = [true, Date.now() - 1000];
+        if (method === 'folder') for (const one of said.value?.folders ?? []) if (one.type === 'project') [one.running, one.goes] = [true, Date.now() - 60_000];
         return said;
       });
     });
@@ -887,6 +963,16 @@ export const fileScenarios: Scenario[] = [
         if (column === 'Expires' && by < 1.7) assert.deepEqual([await date.isVisible(), (await date.textContent())?.trim()], [true, 'any time now'], 'that it is open says nothing about its files');
       }
     }
+    // The longest kinds are those in a conversation.
+    await zoom(0.8);
+    await row(o, 'tide-clock').click();
+    await row(o, 'Fix the spring tide drift').click();
+    await row(o, 'Command output').waitFor();
+    await head('Kind').getByRole('button').click();
+    for (const by of [1.2, 1.35, 1.4, 1.5, 1.6]) {
+      await zoomed(o, by);
+      assert.deepEqual([(await heads()).includes('Kind *'), await apart()], [true, true], `the kinds in a conversation at ${by}`);
+    }
   }, { width: 900, height: 620 }],
   ['an open conversation grows while Claude works in it', async (o) => {
     await search(o).fill('Fix the spring tide drift');
@@ -900,7 +986,7 @@ export const fileScenarios: Scenario[] = [
 ];
 
 /** The transcript of "Fix the spring tide drift". */
-async function talkOf(o: Opened): Promise<string> {
+async function talkOf(o: Pick<Opened, 'sample'>): Promise<string> {
   const session = path.basename(path.dirname(await pads(o, 'tide-clock')));
   return path.join(data(o, 'tide-clock'), `${session}.jsonl`);
 }

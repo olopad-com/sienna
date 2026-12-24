@@ -112,7 +112,8 @@
   .tone, .folder, .lost { flex: none; display: grid; }
   .folder { color: var(--folder); }
   .lost { color: var(--warn); }
-  @media (max-height: 600px) { nav { overflow-y: auto; } nav > ul.projects { flex: none; overflow: visible; } }
-  @media (max-width: 1140px) { .parts { padding-left: 0; } .parts .row { gap: 7px; } }
-  @media (max-width: 1000px) { .row { gap: 8px; padding: 0 8px; } }
+  @media (max-height: 600px) { nav { overflow-y: auto; scrollbar-gutter: stable; } nav > ul { padding-right: 0; } nav > ul.projects { flex: none; overflow: visible; } }
+  /* Without room to stand further in, they begin where the word above them does. */
+  @media (max-width: 1140px) { .parts { padding-left: 0; } .parts .row { gap: 7px; } .parts .tone { margin-right: 6px; } }
+  @media (max-width: 1000px) { .row { gap: 8px; padding: 0 8px; } .parts .row { gap: 5px; } .parts .tone { margin-right: 5px; } }
 </style>

@@ -13,6 +13,8 @@ export function inWords(error: unknown): string {
       return `${place} is on a drive that can only be read.`;
     case 'EBUSY':
       return `Another program is using ${place}. Close it, then try again.`;
+    case 'ENOENT':
+      return `${place} is no longer there, or the folder it belongs in is gone.`;
     case 'ENOSPC':
       return 'The drive is full. Make some room, then try again.';
     default:

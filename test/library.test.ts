@@ -233,6 +233,42 @@ test('search needs every word and says where it was found', async (t) => {
   assert.equal((await search.run('((')).totals.note, 0, 'punctuation is not a pattern');
 });
 
+test('what a search shows of a text reads like a sentence', async (t) => {
+  const { library, code, data, look } = await bench(t);
+  await fsp.writeFile(path.join(data(code('harbour-map')), 'memory', 'signs.md'), [
+    '---', 'name: signs', 'description: Painted on “white boards”', '---', '', '# What they say', '',
+    '- [Keep left](slowly-to-the-left.md) — lanterns at dusk', '- **Speed:** three knots, see [[quay-rules]]', '',
+    'The pilot wrote them down while', 'the barges waited | and so on.', '', '[The list](https://example.org/signs/of-the-pilot) has the rest', '',
+  ].join('\n'));
+  await fsp.writeFile(path.join(data(code('harbour-map')), 'memory', 'ends.md'), [
+    '**Not tested:**', '- tugs', '- the crane ✅', '- half of it, 50 %', '', '**Yes.**', '', 'Is it “so?”', '', '```sh', 'npm run barnacle', '```', '', 'Then look', '## Why', 'It drifts', '',
+    'The type is `buoy[` for now. See [the list', 'of them](buoys.md) and go on', '', `A windlass on [the chart](https://example.org/${'x'.repeat(500)}) and more`, '',
+  ].join('\n'));
+  await fsp.writeFile(path.join(data(code('harbour-map')), 'memory', 'boats.md'), `${'⛵🚢'.repeat(90)}ferry${'⛵🚢'.repeat(90)}\n`);
+  await look();
+  const search = new Search(library);
+  const shown = async (words: string, file = 'signs.md'): Promise<string> => {
+    const [hit] = (await search.run(words)).notes.filter(({ item }) => item.kind === 'note' && item.file === file);
+    return `${hit?.before}[${hit?.match}]${hit?.after}`.trim();
+  };
+  assert.deepEqual(await Promise.all(['white boards', 'keep left', 'slowly', 'lanterns', 'quay', 'barges', 'example.org', 'rest'].map((words) => shown(words))), [
+    'Painted on “[white boards]”. What they say. Keep left — lanterns at dusk. Speed: three knots, see quay-rules. The pilot wrote them down while the barges waited and so',
+    '…“white boards”. What they say. [Keep left] — lanterns at dusk. Speed: three knots, see quay-rules. The pilot wrote them down while the barges waited and so on. The list has the rest',
+    '…What they say. Keep left ([slowly]-to-the-left.md) — lanterns at dusk. Speed: three knots, see quay-rules. The pilot wrote them down while the barges waited and so on. The li',
+    '…What they say. Keep left — [lanterns] at dusk. Speed: three knots, see quay-rules. The pilot wrote them down while the barges waited and so on. The list has the rest',
+    '…at dusk. Speed: three knots, see [quay]-rules. The pilot wrote them down while the barges waited and so on. The list has the rest',
+    '…pilot wrote them down while the [barges] waited and so on. The list has the rest',
+    '…and so on. The list (https://[example.org]/signs/of-the-pilot) has the rest',
+    '…and so on. The list has the [rest]',
+  ]);
+  assert.deepEqual(await Promise.all(['tugs', 'buoy', 'windlass'].map((words) => shown(words, 'ends.md'))), [
+    'Not tested: [tugs]. the crane ✅. half of it, 50 %. Yes. Is it “so?” sh npm run barnacle. Then look. Why. It drifts. The type is buoy[ for now. See the list of',
+    '…Why. It drifts. The type is [buoy][ for now. See the list of them and go on. A windlass on the chart',
+    '…the list of them and go on. A [windlass] on the chart',
+  ]);
+  assert.match(await shown('ferry', 'boats.md'), /^…(🚢|⛵)+\[ferry\](🚢|⛵)+$/u, 'no emoji is cut in half');
+});
+
 test('a running session belongs to the nearest project; a dead one is ignored', async (t) => {
   const { library, code, configDir, look } = await bench(t);
   await fsp.mkdir(path.join(configDir, 'sessions'));

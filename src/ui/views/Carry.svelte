@@ -168,7 +168,7 @@
   .lead { margin: 0 0 20px; max-width: 62ch; }
   .why { align-self: center; }
   h2 { margin: 22px 0 8px; }
-  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 2px; margin: 8px -14px 0; }
+  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 2px; margin: 8px -14px 0; }
   .lines { list-style: none; padding: 0; display: grid; gap: 4px; }
   .lines li { display: grid; grid-template-columns: minmax(170px, 34%) 1fr; gap: 2px 20px; padding: 10px 16px; background: var(--raised); border-radius: 8px; }
   .finished .lines li { grid-template-columns: 24px minmax(170px, 34%) 1fr; }
@@ -179,10 +179,11 @@
   .problem { display: flex; gap: 10px; max-width: 72ch; padding: 6px 0; color: var(--soft); }
   .problem :global(svg) { margin-top: 2px; }
   .stop { color: var(--warn); }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
-  footer .small { margin-left: 6px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; background: var(--surface); }
+  footer .quiet { margin-right: 6px; }
+  footer .primary { white-space: normal; overflow-wrap: anywhere; padding-block: 6px; }
   /* Why the button is off, beside it. */
   footer .problem { flex: 1 1 400px; min-width: 0; }
   @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
-  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
+  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .quiet { margin-right: 0; } }
 </style>

@@ -165,7 +165,7 @@ Cool near-blacks carry the interface, one warm clay accent does the pointing, an
 
 ### Planes
 - **Ground** (#08090c): the window and the menu.
-- **Surface** (#12161b): the search field, the lists, the file browser.
+- **Surface** (#12161b): the search field, the lists, the file browser. Also the foot of a page, and its head where it is about no kind of thing: what scrolls goes under them.
 - **Page** (#1f252c): what is open. It lies on the list and casts a shadow on it.
 - **Raised** (#2b323b) and **Hover** (#363f49): buttons and rows on a page, and one step up for the pointer.
 - **Well** (#0c0f13): cut into a page. Code, logs, steps and pictures lie in it.
@@ -235,7 +235,7 @@ The window has a 56px bar, a 64px search field over the full width, and three co
 
 Files have a browser instead of a list. It takes the whole width until a file is opened, then it becomes the narrow column beside it. Pictures, videos and sounds can also open over the whole window.
 
-Everything inside a column answers to the width of that column, not of the window. In a narrow list the facts of a row take a second line rather than losing words. Actions stay in a footer or a head that does not scroll. The smallest window is 900 by 620.
+Everything inside a column answers to the width of that column, not of the window. In a narrow list the facts of a row take a second line rather than losing words, and in a wider one the name of the project gives way before what the thing is. Actions stay in a footer or a head that does not scroll. The smallest window is 900 by 620.
 
 A large zoom leaves less room than that. Under 860px of width the list and the page take turns in one column, and a button at the top of the page brings the list back. Under 600px of height a page scrolls as a whole, with its head and its footer.
 
@@ -261,7 +261,7 @@ The icon of a thing has a body, and its outline says the family: a card with a f
 - **Primary:** Sienna with near-black text, once per screen, and it says what will happen: "Move to harbour-clock", not "OK".
 - **Default and quiet:** Raised, or no fill in Soft Ink for the least important.
 - **Danger:** only inside the dialog that confirms a deletion.
-- **Off:** when an action has to wait, the reason stands beside its button.
+- **Off:** when an action has to wait, the reason stands beside its button, or in its place when there is something to choose first: "Choose a folder first".
 - **Focus:** a 2px Sienna outline, 2px away.
 
 ### Inputs / Fields
@@ -271,18 +271,18 @@ The icon of a thing has a body, and its outline says the family: a card with a f
 
 ### Lists
 - **Rows:** the icon of the thing, its title in 600, one line of what it says, and a line of facts: its kind in the kind's colour, the project, the date at the right. Page under the pointer, Clay when open. The list is one tab stop: arrows walk it, Enter goes on to the page.
-- **Conversations** also show what they left behind: up to four pictures, or how many files of each kind.
+- **Conversations** also show what they left behind: up to four pictures, or how many files of each kind, as far as there is room. The date always stays.
 - **Records:** what happened and what will happen. Raised rows, 8px corners, 4px apart.
 - **See-through pictures** with dark ink lie on the colour of a document, wherever their file is shown.
 
 ### Heads
-Whatever is open begins with a band in the wash of its kind: icon, title, the kind as a word, the facts, and what can be done with it at the right. Notes, projects and tasks have a tall one, conversations and files a low one.
+Whatever is open begins with a band in the wash of its kind: icon, title, the kind as a word, the facts, and what can be done with it at the right. Notes, projects and tasks have a tall one, conversations and files a low one. What is only learned later, such as the lines of a file, and what can change, such as the day it expires, stands last and never moves the page below. The name of a project stays in one piece where a title wraps.
 
 ### Navigation
 36px rows in Soft Ink with an icon and the count on the right in Muted Ink. The current one is Raised with Ink in 600 and its icon in Sienna. A project's folder icon changes when the folder is missing or its memory is shared, and a green dot says it is open in Claude Code now.
 
 ### File browser
-Folders first, then files, with name, kind, size, date and the day it expires to sort by. By that day, what goes next is on top, folder or file, and for the rest of the day the order stays, for whoever goes through it, although every look at a file moves its date. The day is always "from", never "on", and what sets it stands at the foot of the list. In a small window, the column the list is sorted by is the last to go. Folders, gallery and latest are three ways to look at the same place. A file that is being written says so, and offers to follow it.
+Folders first, then files, with name, kind, size, date and the day it expires to sort by. By that day, what goes next is on top, folder or file, and for the rest of the day the order stays, for whoever goes through it, although every look at a file moves its date. The day is always "from", never "on", and what sets it stands at the foot of the list. In a small window, the column the list is sorted by is the last to go. Folders, gallery and latest are three ways to look at the same place. A file that is being written says so, and offers to follow it. A name that has no room loses its middle, because its ending says what it is; the title of a conversation, or of a command's output, is a sentence and loses its end.
 
 ### Conversations
 Your messages lie on the wash of *About you* and carry the only coloured name; Claude's text has the page to itself. What Claude did is folded into one row in a well: how many steps, the icons of what they touched, and in Soft Danger the first line of what failed. A day, a summary and a place where you stopped Claude are single quiet lines between the messages. All your messages stand in a panel at the right, which says which one you are reading.
@@ -297,7 +297,7 @@ Text lies in a well with line numbers. In a log only what matters is coloured: e
 The old path above the new one, 21px, in Muted Ink except for the part that differs: amber when the old folder is gone, Ink when it is not, Light Sienna for the new one. What travels stands between them in counts ("7 notes", "3 conversations") and, once done, moves down under the new path in 650ms.
 
 ### Dialogs and toasts
-Dialogs only ask: before something is deleted, and before the window closes while files are being changed. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Everywhere, the second press of a double click counts only for what the first one was on: a folder that opens at the first never opens a file in it at the second. Toasts leave by themselves unless they report a failure, tell of something that ended while no window was open, or are being read. A change shows how far it is on its own page, and in the corner while any other page is open.
+Dialogs only ask: before something is deleted, and before the window closes while files are being changed. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Everywhere, the second press of a double click counts only for what the first one was on: a folder that opens at the first never opens a file in it at the second. A press that just missed a button takes nothing from the next one that hits it. Toasts leave by themselves unless they report a failure, tell of something that ended while no window was open, or are being read. A change shows how far it is on its own page, and in the corner while any other page is open.
 
 ### Motion
 Colour changes take 160ms, things that arrive 280 to 650ms, all with one fast-out curve. With reduced motion everything is immediate.

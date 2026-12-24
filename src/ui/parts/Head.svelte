@@ -26,6 +26,9 @@
     children?: Snippet;
   } = $props();
 
+  /** Words with a hyphen, as the names of most folders, are every other one. */
+  const pieces = $derived(large ? title.split(/(\S+-\S+)/) : [title]);
+
   async function list(): Promise<void> {
     if (store.inFiles) store.browse();
     else store.choose(store.kind, store.noteType);
@@ -37,7 +40,7 @@
 {#snippet name()}
   <Glyph {kind} size={large ? 42 : 36} now={Boolean(live)} />
   <div class="words">
-    <h1 {title} tabindex="-1" bind:this={heading}>{title}</h1>
+    <h1 {title} tabindex="-1" bind:this={heading}>{#each pieces as piece, i (i)}{#if i % 2}<span class="whole">{piece}</span>{:else}{piece}{/if}{/each}</h1>
     <p class="meta">
       {#if kind.word}<strong class="tone">{kind.word}</strong>{/if}
       {#if typeof live === 'string' && live}<span class="live">{live}</span>{/if}
@@ -62,13 +65,15 @@
 <style>
   header { --behind: var(--wash); flex: none; display: flex; align-items: center; gap: 4px; padding: 12px 16px 12px 14px; background: var(--wash); }
   .large { flex-wrap: wrap; padding-bottom: 20px; }
-  .large.k-other { padding-bottom: 0; }
+  /* What is no kind of thing has no wash. */
+  .k-other { --wash: var(--surface); }
   .large .name { flex: 1 0 100%; gap: 18px; padding: 10px 24px 0 12px; align-items: flex-start; }
   .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding-left: 6px; }
   /* All the room there is, also before its facts are known: with them it would be another height. */
   .words { flex: 1; min-width: 0; display: grid; gap: 1px; }
   h1 { font-size: 20px; letter-spacing: -0.02em; line-height: 1.2; text-wrap: wrap; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .large h1 { display: block; font-size: 28px; letter-spacing: -0.03em; line-height: 1.12; text-wrap: balance; }
+  .whole { display: inline-block; max-width: 100%; }
   .large .words { gap: 6px; }
   .meta { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 14px; color: var(--soft); }
   .meta strong { font-weight: 600; }

@@ -28,7 +28,7 @@
       {#if toast.failed}<span class="bad"><Warn size={18} /></span>{/if}
       <div class="words"><strong>{toast.text}</strong>{#if toast.detail}<span class="small soft">{toast.detail}</span>{/if}</div>
       {#if toast.action && toast.action.to !== store.view.at}<button class="button on-raised" onclick={() => { toast.action?.run(); store.hush(toast.id); }}>{toast.action.label}</button>{/if}
-      <button class="button quiet icon" aria-label="Close" onclick={() => store.hush(toast.id)}><X size={16} /></button>
+      <button class="button quiet icon" data-again="close" aria-label="Close" onclick={() => store.hush(toast.id)}><X size={16} /></button>
     </div>
   {/each}
 </div>

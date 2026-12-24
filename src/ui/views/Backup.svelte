@@ -86,8 +86,8 @@
   .checks { display: grid; gap: 2px; margin: 0 -14px; max-width: 720px; }
   .note { max-width: 66ch; margin-top: 18px; }
   .file { background: var(--raised); border-radius: 8px; padding: 14px 18px; margin-bottom: 18px; font-size: 16px; }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
-  footer .small { margin-left: 6px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; background: var(--surface); }
+  footer .quiet { margin-right: 6px; }
   @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
-  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
+  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .quiet { margin-right: 0; } }
 </style>

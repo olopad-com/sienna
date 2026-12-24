@@ -7,7 +7,7 @@
   import { grounds } from '../thumbs.ts';
 
   /** Pictures inside a message, over the whole window. They are part of the conversation, not files. */
-  let { pictures, at = $bindable(), onclose }: { pictures: Picture[]; at: number; onclose: () => void } = $props();
+  let { pictures, at, onclose }: { pictures: Picture[]; at: number; onclose: () => void } = $props();
   const picture = $derived(pictures[at]);
   const show = (dialog: HTMLDialogElement): (() => void) => {
     const before = document.activeElement as HTMLElement | null;
@@ -24,6 +24,8 @@
   }
 </script>
 
+<!-- At the last picture, the button that had the keyboard is switched off. -->
+<svelte:window onkeydown={(event) => event.target === document.body && keys(event)} />
 <dialog aria-label="Picture from the conversation" {@attach show} {@attach grounds} {@attach backdropDismiss(onclose)} oncancel={(event) => { event.preventDefault(); onclose(); }} onkeydown={keys}>
   {#if picture}<img src="data:{picture.media};base64,{picture.data}" alt="From the conversation" />{/if}
   <button class="button icon close" aria-label="Close" title="Close (Escape)" onclick={onclose}><X size={18} /></button>

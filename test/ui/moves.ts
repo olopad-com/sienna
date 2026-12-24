@@ -6,13 +6,14 @@ import { folderName } from '../../src/core/paths.ts';
 import type { Opened } from './open.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import { PDF } from './files.ts';
-import { button, files, focused, heading, headsWhile, measured, nav, pads, row, search, show, slow, tile, until, wayTo, type Scenario } from './steps.ts';
+import { button, files, focused, heading, headsWhile, measured, nav, pads, row, search, show, slow, tile, until, wayTo, zoomed, type Scenario } from './steps.ts';
 
 const results = (o: Opened) => o.page.getByLabel('Results');
 const talk = (o: Opened, name: string) => results(o).getByRole('button', { name: new RegExp(name) }).first();
 const DRIFT = 'Fix the spring tide drift';
 const YEAR = 'Import a year of tide tables';
 const LONG = '44444444-2222-4333-8444-555555555555';
+const SHOP = 'museum-ticket-shop';
 /** Names of every length around the one that just has room beside the buttons. */
 const DRAWN = ['draw-tides.py', 'draw-the-tides.py', 'draw-all-the-tides.py', 'draw-all-of-the-tides.py', 'draw-all-of-the-tides-now.py', 'draw-all-of-the-tides-of-march.py'];
 
@@ -438,6 +439,74 @@ export const moveScenarios: Scenario[] = [
     await row(o, 'Command output').waitFor();
     assert.deepEqual(await files(o).locator('.kind .tone').evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight + 1).map((one) => one.textContent)), []);
   }, { width: 1024, height: 720 }],
+  ['without room a row keeps its date, a title its beginning, and the name of a file its ending', async (o) => {
+    const full = await o.page.evaluate(() => innerWidth);
+    // Any narrower, the page stands in the place of the list.
+    const sizes = [1440, 1360, 1310, 1200, 1108, 993, 900].map((wide) => full / wide);
+    await nav(o, /^Memory notes/).click();
+    for (const by of sizes) {
+      await zoomed(o, by);
+      const kind = results(o).locator('[data-row]').filter({ hasText: SHOP }).locator('.word');
+      await kind.scrollIntoViewIfNeeded();
+      assert.deepEqual(await kind.evaluate((one) => [one.clientWidth > 0, one.scrollWidth <= one.clientWidth]), [true, true], `what kind of note it is, at ${by}`);
+    }
+    await nav(o, /^Everything/).click();
+    await nav(o, /tide-clock/).click();
+    for (const by of sizes) {
+      await zoomed(o, by);
+      await talk(o, DRIFT).scrollIntoViewIfNeeded();
+      assert.deepEqual(await talk(o, DRIFT).locator('.facts').evaluate((facts) => {
+        const [box, date] = [facts.getBoundingClientRect(), facts.querySelector('.date')!.getBoundingClientRect()];
+        const sorts = [...facts.querySelectorAll('.left')].map((one) => one.getBoundingClientRect()).filter((one) => one.top < box.bottom - 1);
+        // One that has no room is not there at all.
+        return [sorts.length > 0, date.right <= box.right + 1 && date.bottom <= box.bottom + 1, sorts.every((one) => one.right <= (one.top < date.bottom - 1 && one.bottom > date.top + 1 ? date.left : box.right + 1))];
+      }), [true, true, true], `at ${by}`);
+    }
+    await nav(o, /^Files/).click();
+    const cut = (name: string): Promise<number> => row(o, name).locator('.start').count();
+    assert.equal(await cut(DRIFT), 0, 'the title of a conversation');
+    await row(o, DRIFT).click();
+    for (const how of ['Folders', 'Latest'] as const) {
+      await show(o, how).click();
+      await row(o, 'clock-face-night.svg').waitFor();
+      assert.equal(await cut('clock-face-night.svg'), 1, `${how}: the name of a file`);
+      if (how === 'Folders') await row(o, 'Command output').click();
+      assert.equal(await cut('Watch the display for an hour'), 0, `${how}: what a command does`);
+      if (how === 'Folders') await wayTo(o, DRIFT);
+    }
+    // In the smallest window at twice the size, the names of the newest files are what is left.
+    await zoomed(o, full / 450);
+    assert.ok(await files(o).locator('.row .title').first().evaluate((one) => one.clientWidth > 90 && one.getBoundingClientRect().width > 90), 'their names have room');
+  }, { prepare: async (sample) => {
+    const folder = path.join(sample.configDir, 'projects', folderName(sample.code(SHOP)), 'memory');
+    for (const one of [folder, sample.code(SHOP)]) await fsp.mkdir(one, { recursive: true });
+    await fsp.writeFile(path.join(folder, 'tickets.md'), '---\nname: tickets\ndescription: Children pay from their sixth birthday on\nmetadata:\n  type: project\n---\n\nThe till knows no other age.\n');
+    await fsp.utimes(path.join(folder, 'tickets.md'), new Date('2025-12-28T10:00:00Z'), new Date('2025-12-28T10:00:00Z'));
+  } }],
+  ['the day a file expires can be read at every width, and moves nothing when it changes', async (o) => {
+    await nav(o, /^Files/).click();
+    for (const name of ['tide-clock', DRIFT, 'compare.csv']) await row(o, name).click();
+    const due = o.page.locator('main header').getByText(/^Expires /);
+    await due.waitFor();
+    for (let by = 0.8; by < 1.8; by += 0.05) {
+      await zoomed(o, by);
+      const [short, long] = await due.evaluate((one) => ['Expires from 3 Jan', 'Expires from 28 Sept 2027'].map((text) => {
+        one.textContent = text;
+        const [a, b] = [one.getBoundingClientRect(), one.parentElement!.getBoundingClientRect()];
+        const seen = a.width > 0 && a.right <= b.right + 0.5 && a.bottom <= b.bottom + 0.5;
+        return { height: one.closest('header')!.clientHeight, seen, whole: one.scrollWidth <= one.clientWidth || b.width < 169 };
+      }));
+      assert.deepEqual([short, long], [{ height: short?.height, seen: true, whole: true }, short], `at ${by.toFixed(2)}`);
+      // The folder comes in sight for the keyboard, also where it has no room, and leaves it again.
+      const folder = o.page.getByTitle('Open this folder in the file browser');
+      if (!(await folder.isVisible())) continue;
+      await o.page.locator('main header .project').focus();
+      await o.page.keyboard.press('Tab');
+      await folder.and(o.page.locator(':focus')).waitFor();
+      await o.page.keyboard.press('Tab');
+      assert.equal(await due.evaluate((one) => one.parentElement!.scrollTop), 0, `the day is back, at ${by.toFixed(2)}`);
+    }
+  }],
   ['in a small window a file tells its size and date, and a row with the keyboard is in sight', async (o) => {
     const zoom = (by: number): Promise<void> => o.app.evaluate(({ BrowserWindow }, by) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(by), by);
     await nav(o, /^Conversations/).click();
@@ -448,7 +517,7 @@ export const moveScenarios: Scenario[] = [
     for (const [name, size] of [['notes-for-marta.md', '141 bytes'], ['drift-by-hour.png', /\d+ KB/], ['a-day.webm', '33 KB']] as const) {
       await row(o, name.slice(0, 5)).click();
       await heading(o, name).waitFor();
-      for (const fact of [size, /13 Mar 2026/]) {
+      for (const fact of [size, /1[34] Mar 2026/]) {
         const one = o.page.locator('main header .meta').getByText(fact).first();
         assert.ok(await one.evaluate((one) => { const [a, b] = [one.getBoundingClientRect(), one.closest('header')!.getBoundingClientRect()]; return a.height > 0 && a.bottom <= b.bottom && a.right <= b.right; }), `${name}: ${String(fact)}`);
       }

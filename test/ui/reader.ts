@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { footer, inTide, lines, over, REST, seen, stands } from './files.ts';
 import type { Opened } from './open.ts';
-import { button, focused, pads, row, twice, until, type Scenario } from './steps.ts';
+import { button, files, focused, pads, row, twice, until, type Scenario } from './steps.ts';
 
 const record = (i: number): string => `${JSON.stringify({ id: i, name: `buoy ${i}`, nested: { depth: i, note: 'x'.repeat(160) } })}\n`;
 const records = (from: number, n: number): string => Array.from({ length: n }, (_, i) => record(from + i)).join('');
@@ -13,6 +13,8 @@ const put = (files: Record<string, string>) => async (sample: Opened['sample']):
   const pad = await pads({ sample }, 'tide-clock');
   for (const [name, text] of Object.entries(files)) await fsp.writeFile(path.join(pad, name), text);
 };
+/** Lines with a word wherever one presses. */
+const wide = (from: number, n: number): string => Array.from({ length: n }, (_, i) => `line ${from + i} ${'drawn '.repeat(60)}\n`).join('');
 const flowed = (from: number, n: number): string => Array.from({ length: n }, (_, i) => `${from + i}\n`).join('');
 /** Lines of a few letters, and now and then one that is broken in a small window. */
 const pumped = (from: number, n: number): string => Array.from({ length: n }, (_, i) => `${from + i}${(from + i) % 20 === 1 ? ' with some words that make it long enough to be broken in a window that is not large' : ''}\n`).join('');
@@ -400,6 +402,34 @@ export const readerScenarios: Scenario[] = [
     await o.page.keyboard.press('Enter');
     await until('the keyboard on the button that stays', async () => (await focused(o)) === 'Following');
   }, { prepare: put({ 'live.log': lines(1, 400) }) }],
+  ['a double click on what leads to a text chooses nothing in it', async (o) => {
+    await inTide(o);
+    const live = files(o).getByRole('row').filter({ hasText: 'live.log' });
+    await live.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = (await live.boundingBox())!;
+    await o.page.mouse.click(x + width * 0.6, y + height / 2);
+    await until('its end', async () => (await seen(o)).last.includes('line 400 '));
+    await o.page.mouse.down({ clickCount: 2 });
+    await o.page.mouse.up({ clickCount: 2 });
+    await o.page.waitForTimeout(200);
+    assert.deepEqual([await button(o, 'Following').isVisible(), await chosen(o), (await focused(o)).startsWith('live.log')], [true, '', true], 'it follows, and the keyboard is on its row');
+    await button(o, 'Following').click();
+    await add(o, 'live.log', wide(401, 3));
+    await button(o, '3 new lines').waitFor();
+    const dock = o.page.getByTitle('Go to the end and follow');
+    if (await dock.isVisible()) {
+      await twice(o, dock, () => button(o, 'Following').waitFor());
+      await o.page.waitForTimeout(200);
+      assert.deepEqual([await button(o, 'Following').isVisible(), await chosen(o)], [true, ''], 'it goes on following');
+    }
+    // In the text it does what it does everywhere, also while lines come in.
+    await o.page.mouse.click(...(await placeOf(o, 'drawn')));
+    await add(o, 'live.log', wide(404, 1));
+    await o.page.waitForTimeout(100);
+    await o.page.mouse.down({ clickCount: 2 });
+    await o.page.mouse.up({ clickCount: 2 });
+    await until('a word is chosen', async () => (await chosen(o)) === 'drawn');
+  }, { prepare: put({ 'live.log': wide(1, 400) }) }],
   ['at rest the text costs nothing', async (o) => {
     await inTide(o);
     await row(o, 'live.log').click();

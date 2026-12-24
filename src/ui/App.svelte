@@ -161,7 +161,7 @@
   main { min-width: 0; min-height: 0; background: var(--page); border-radius: 16px; box-shadow: var(--cast); overflow: hidden; display: flex; flex-direction: column; }
   main { container-type: inline-size; }
   @media (max-width: 1140px) { .columns { grid-template-columns: 196px 288px minmax(0, 1fr); gap: 12px; } .files { grid-template-columns: 196px 252px minmax(0, 1fr); } .wide { grid-template-columns: 196px minmax(0, 1fr); } }
-  @media (max-width: 1000px) { .columns { grid-template-columns: 180px 240px minmax(0, 1fr); } .files { grid-template-columns: 180px 216px minmax(0, 1fr); } .wide { grid-template-columns: 180px minmax(0, 1fr); } .columns { padding: 0 12px 12px; gap: 10px; } .field { margin: 4px 12px 12px; } header { padding: 0 12px; } }
+  @media (max-width: 1000px) { .columns { grid-template-columns: 180px 256px minmax(0, 1fr); } .files { grid-template-columns: 180px 216px minmax(0, 1fr); } .wide { grid-template-columns: 180px minmax(0, 1fr); } .columns { padding: 0 12px 12px; gap: 10px; } .field { margin: 4px 12px 12px; } header { padding: 0 12px; } }
   /* No room for both, as with a large zoom: the list and the page take turns in one place. Both stay laid out, so neither loses where it was. */
   @media (max-width: 860px) {
     .columns, .files { grid-template-columns: 180px minmax(0, 1fr); }

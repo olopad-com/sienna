@@ -14,7 +14,7 @@ import { fileScenarios } from './files.ts';
 import { moveScenarios } from './moves.ts';
 import { readerScenarios } from './reader.ts';
 import { open, type Opened } from './open.ts';
-import { back, button, counted, data, files, heading, nav, pads, row, search, show, slow, there, twice, until, type Scenario } from './steps.ts';
+import { back, button, counted, data, files, heading, nav, pads, row, search, show, slow, there, twice, until, withTalk, type Scenario } from './steps.ts';
 
 const AT_ONCE = Math.max(4, Math.min(8, os.availableParallelism() / 2));
 const RUNNING = '33333333-2222-4333-8444-555555555555';
@@ -28,6 +28,7 @@ const muchToBackUp = (many: number) => async (sample: Opened['sample']): Promise
   const noise = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7919) % 251));
   await Promise.all(Array.from({ length: many }, (_, i) => fsp.writeFile(path.join(pad, `noise-${i}.txt`), noise)));
 };
+const LONG_NAME = ({ sample }: Pick<Opened, 'sample'>): string => sample.code('customer-relationship-management-platform-frontend');
 const said = (text: string): string => record('assistant', [{ type: 'text', text }]);
 /** A conversation that is open in Claude Code now, and says so until its session file goes. */
 const running = (text: string) => async (sample: Opened['sample']): Promise<void> => {
@@ -322,6 +323,26 @@ const scenarios: Scenario[] = [
     await o.page.getByRole('status').getByText('Undone').waitFor();
     assert.equal(await there(data(o, 'river-map')), false);
   }],
+  ['messages that lie on each other close as fast as they are pressed away', async (o) => {
+    await openRunning(o);
+    // Not while it is open, and what went wrong stays until someone closes it.
+    const all = o.page.locator('.toasts .toast');
+    for (const n of [1, 2, 3]) {
+      await withTalk(o, 'Remove');
+      await until(`message ${n}`, async () => (await all.count()) === n);
+    }
+    await o.page.waitForTimeout(400); // They rise from below.
+    const { x, y, width, height } = (await all.last().getByRole('button', { name: 'Close' }).boundingBox())!;
+    await o.page.mouse.move(x + width / 2, y + height / 2);
+    for (const clickCount of [1, 2, 3]) {
+      await o.page.mouse.down({ clickCount });
+      await o.page.mouse.up({ clickCount });
+      await until(`${3 - clickCount} left`, async () => (await all.count()) === 3 - clickCount);
+    }
+    // Pointing at a green dot, one is told what it means.
+    const dot = nav(o, /^harbour-map/).locator('.dot');
+    assert.equal(await dot.evaluate((one) => { const { left, top, width, height } = one.getBoundingClientRect(); return document.elementFromPoint(left + width / 2, top + height / 2)?.closest<HTMLElement>('[title]')?.title; }), 'Open in Claude Code now');
+  }, { prepare: running(moorings(3)) }],
   ['backs up, loses everything, and restores', async (o) => {
     const file = path.join(o.root, 'all.sienna');
     await button(o, 'Back up everything').click();
@@ -340,6 +361,11 @@ const scenarios: Scenario[] = [
     await o.page.getByRole('checkbox', { name: /^night-bus/ }).uncheck({ force: true });
     assert.equal(await o.page.getByRole('checkbox', { name: /^MCP servers and allowed tools/ }).isChecked(), false, 'nothing that runs comes back unasked');
     await o.page.getByText('tides-mcp').waitFor();
+    await button(o, 'Select all').click();
+    await button(o, 'Select none').click();
+    await button(o, 'Choose a project first').and(o.page.locator(':disabled')).waitFor();
+    await button(o, 'Select all').click();
+    await o.page.getByRole('checkbox', { name: /^night-bus/ }).uncheck({ force: true });
     await button(o, 'Restore 8 projects').click();
     await heading(o, '8 projects restored').waitFor();
     await o.page.getByRole('listitem').filter({ hasText: 'tide-clock' }).getByText('7 notes, 3 conversations').waitFor();
@@ -430,13 +456,17 @@ const scenarios: Scenario[] = [
   ['nothing sticks out in the smallest window', async (o) => {
     const fits = async (where: string): Promise<void> => {
       await o.page.waitForTimeout(120);
-      const wide = await o.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main, main article, nav, section, header, search')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => `${one.tagName} ${one.scrollWidth} > ${one.clientWidth}`));
+      const wide = await o.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main, main article, main footer, nav, section, header, search')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => `${one.tagName} ${one.scrollWidth} > ${one.clientWidth}`));
       assert.deepEqual(wide, [], where);
     };
     await fits('project');
     await button(o, 'Reconnect').click();
     await button(o, /^Move to/).waitFor();
     await fits('reconnect');
+    await o.answer(LONG_NAME(o));
+    await button(o, 'Choose another folder').click();
+    await button(o, /^Move to customer-/).waitFor();
+    await fits('a project with a long name');
     await button(o, 'Back up everything').click();
     await button(o, 'Save backup').waitFor();
     await fits('backup');
@@ -468,7 +498,7 @@ const scenarios: Scenario[] = [
       await fits(name);
       assert.ok(await files(o).isVisible(), 'the folder stays beside the file');
     }
-  }, { width: 900, height: 620 }],
+  }, { width: 900, height: 620, prepare: (sample) => fsp.mkdir(LONG_NAME({ sample }), { recursive: true }).then(() => undefined) }],
   ['with a large zoom everything can still be read and reached', async (o) => {
     const reach = async (what: string, one: Locator): Promise<void> => {
       await one.scrollIntoViewIfNeeded();

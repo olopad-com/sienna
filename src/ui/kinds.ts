@@ -40,6 +40,8 @@ export interface Kind {
   tone: Tone;
   word: string;
   icon: Icon;
+  /** In a few words what it is, where its name doesn't say so. */
+  about?: string;
 }
 
 export const NOTE_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
@@ -72,12 +74,12 @@ export function fileKind(file: Pick<ScratchFile, 'file' | 'area' | 'look' | 'bun
   return { tone: SORT_KINDS[sort].tone, word: wordFor(file), icon };
 }
 
-const PACKAGES: Kind = { tone: 'asleep', word: 'Downloaded packages', icon: Package };
+const PACKAGES: Kind = { tone: 'asleep', word: 'Packages', icon: Package, about: 'downloaded, and can be fetched again' };
 const FOLDERS: Record<FolderRow['type'], Kind> = {
   project: { tone: 'folder', word: 'Project', icon: FolderIcon },
   session: TALK,
-  output: { tone: 'log', word: 'What its commands print', icon: Terminal },
-  results: { tone: 'document', word: 'Long answers kept as files', icon: Saved },
+  output: { tone: 'log', word: 'Output', icon: Terminal, about: 'what its commands print' },
+  results: { tone: 'document', word: 'Results', icon: Saved, about: 'long answers kept as files' },
   folder: { tone: 'folder', word: 'Folder', icon: FolderIcon },
   packages: PACKAGES,
 };

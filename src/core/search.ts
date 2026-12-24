@@ -6,6 +6,10 @@ import type { Hit, Item, Note, SearchResult } from './types.ts';
 
 const BEFORE = 34;
 const AFTER = 140;
+/** So much on either side shows what a sign of Markdown belongs to. */
+const AROUND = 400;
+/** They stand before and behind what was found while its surroundings are made readable. */
+const [OPEN, CLOSE] = ['\u0001', '\u0002'];
 
 interface Query {
   words: RegExp[];
@@ -24,7 +28,8 @@ function match(query: Query, title: string, body: string): { score: number; at: 
   if (!query.words.every((word) => word.test(title) || word.test(body))) return null;
   const inTitle = query.words.filter((word) => word.test(title)).length / query.words.length;
   const phrases = [...body.matchAll(query.phrase)];
-  const first = phrases[0] ?? query.words.map((word) => word.exec(body)).find((found) => found) ?? null;
+  // What can be read says more than the address of a link.
+  const first = phrases.find((one) => !/\]\([^)\s]*$/.test(body.slice(Math.max(0, one.index - AROUND), one.index))) ?? phrases[0] ?? query.words.map((word) => word.exec(body)).find((found) => found) ?? null;
   const phraseInTitle = title.search(query.phrase) >= 0;
   return {
     score: (phraseInTitle ? 8 : 0) + inTitle * 4 + (phrases.length ? 2 : 0) + Math.min(1, phrases.length / 20),
@@ -32,19 +37,29 @@ function match(query: Query, title: string, body: string): { score: number; at: 
   };
 }
 
+/** Text without the signs of Markdown, which mean nothing in half a sentence. */
+const plain = (text: string): string => text
+  // Another paragraph or point is another sentence, and so is what stands below a heading. A line that only ran out of room goes on.
+  .replace(/^(#+ .*)\r?\n(?=\S)/gm, '$1\n\n')
+  .replace(/([\p{L}\p{M}\p{N}\p{So}%)\]][”"’'»*`\u0002]*)[ \t\r]*(?=\n\s*(?:\n|\u0000|```|[-*+>|] |#+ |\d+[.)] ))/gu, '$1.')
+  .replace(/\[\[([^\]\n]*)\]\]/g, '$1')
+  .replace(/!?\[([^[\]]*)\]\(([^)\s]*)(?:\)|$)/g, (_, words: string, to: string) => (/[\u0001\u0002]/.test(to) ? `${words} (${to})` : words))
+  .replace(/\*\*|`+|\u0000|^#+ |^[ \t]*[-*+] (?=\S)/gm, '')
+  .replace(/(\s*\|[\s|:-]*)+/g, '  ')
+  .replace(/\s+/g, ' ');
+
 function toHit(item: Item, body: string, found: { at: number; length: number; count: number }, message: number | null = null): Hit {
   if (found.at < 0) return { item, before: '', match: '', after: '', count: found.count, message };
-  // Markdown's own signs mean nothing in half a sentence.
-  const clean = (text: string): string => text.replace(/\*\*|`+|^#+ |\u0000|\]\([^)\s]*\)?/gm, '').replace(/(\s*\|[\s|:-]*)+/g, '  ').replace(/(^|\s)(?:[-*] )?\[\[?(?=\S)/g, '$1').replace(/([\p{L}\p{N})])[ \t]*\n\s*/gu, '$1. ').replace(/\s+/g, ' ');
-  let start = Math.max(0, found.at - BEFORE);
-  if (start > 0) start = Math.max(start, body.slice(start, found.at).search(/\s/) + start + 1);
   const end = found.at + found.length;
-  return {
-    item, count: found.count, message,
-    before: (start > 0 ? '…' : '') + clean(body.slice(start, found.at)).trimStart(),
-    match: clean(body.slice(found.at, end)),
-    after: clean(body.slice(end, end + AFTER)),
-  };
+  const part = (from: number, to: number): string => body.slice(Math.max(0, from), to).replace(/[\u0001\u0002]/g, '');
+  const [all = '', match = '', after = ''] = plain(`${part(found.at - AROUND, found.at)}${OPEN}${part(found.at, end)}${CLOSE}${part(end, end + AROUND)}`).split(/[\u0001\u0002]/);
+  // It begins with a whole word, unless there is none as short as that.
+  const lead = all.trimStart();
+  const cut = Math.max(0, lead.length - BEFORE);
+  const from = cut && (lead.indexOf(' ', cut) + 1 || cut);
+  /** Half of an emoji is a sign of its own. */
+  const whole = (text: string): string => text.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
+  return { item, count: found.count, message, before: (from || found.at > AROUND ? '…' : '') + whole(lead.slice(from)).replace(/^(?:[—–:;,.)-]+ )+/, ''), match, after: whole(after.slice(0, AFTER)) };
 }
 
 export class Search {
@@ -119,7 +134,7 @@ export class Search {
     if (before?.modified === note.modified && before.bytes === note.bytes) return before.text;
     const source = await fsp.readFile(note.path, 'utf8').catch(() => null);
     const { fields, body } = splitFrontmatter(source ?? '');
-    const text = `${fields.description ?? ''}\n${body}`.trimStart();
+    const text = `${fields.description ?? ''}\n\n${body}`.trimStart();
     if (source !== null) this.#texts.set(note.path, { modified: note.modified, bytes: note.bytes, text });
     return text;
   }

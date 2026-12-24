@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { copies } from '../core/files.ts';
+import { inWords } from '../core/in-words.ts';
 import { allowed, findLocations } from '../core/paths.ts';
 import type { Outcome } from '../core/types.ts';
 import type { Answer, Ended, Host } from '../shared/api.ts';
@@ -189,7 +190,7 @@ ipcMain.handle('host', async (event, method: string, args: unknown[]): Promise<A
   try {
     return { ok: true, value: await (host[method as keyof Host] as (...args: unknown[]) => Promise<unknown>)(...args) };
   } catch (error) {
-    return { ok: false, error: (error as Error).message };
+    return { ok: false, error: inWords(error) };
   }
 });
 

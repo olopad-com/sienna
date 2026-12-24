@@ -454,7 +454,7 @@
     {/if}
   </div>
 {/if}
-{#if looking}<PictureView pictures={looking.pictures} bind:at={looking.at} onclose={() => (looking = null)} />{/if}
+{#if looking}<PictureView pictures={looking.pictures} at={looking.at} onclose={() => (looking = null)} />{/if}
 
 <style>
   .split { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }

@@ -103,18 +103,17 @@ export async function clearing(root: string): Promise<Clearing> {
   ]);
   if (rules === null || timer === null) return unknown;
   const active = (one: string | null): boolean => /^ActiveState=active$/m.test(one ?? '');
-  const asked = [ruleFor(rules, root), ruleFor((own ?? '').replace(/%([hCSLt])/g, (_, letter: string) => ownFolder(letter)), root)];
-  const restart = inMemory || asked.some((one) => one.boot);
-  const ages = asked.filter((_, i) => active(i ? ownTimer : timer)).map((one) => one.age);
-  const some = ages.filter((one) => typeof one === 'number');
-  return { after: ages.includes(undefined) || !some.length ? null : Math.min(...some), known: !ages.includes(undefined), restart };
+  const asked = [ruleFor(rules, root), ruleFor(ownRules(own ?? ''), root)];
+  const ages = asked.flatMap(({ age }, i) => (active(i ? ownTimer : timer) ? (age ?? []) : []));
+  return { after: ages.length ? Math.min(...ages) : null, known: true, restart: inMemory || asked.some((one) => one.boot) };
 }
 
-/** What these letters stand for in someone's own rules. */
-function ownFolder(letter: string): string {
-  const { XDG_CACHE_HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR = '' } = process.env;
+/** Someone's own rules, with what the letters in them stand for. */
+export function ownRules(rules: string): string {
+  const { XDG_CACHE_HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR, USER } = process.env;
   const state = XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
-  return { h: os.homedir(), C: XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), S: state, L: path.join(state, 'log'), t: XDG_RUNTIME_DIR }[letter] ?? '';
+  const letters: Record<string, string | undefined> = { h: os.homedir(), C: XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), S: state, L: path.join(state, 'log'), t: XDG_RUNTIME_DIR, u: USER, U: process.getuid?.().toString() };
+  return rules.replace(/%(.)/g, (all, letter: string) => letters[letter] ?? all);
 }
 
 function onMac(root: string): Clearing {
@@ -134,7 +133,8 @@ const run = (program: string, ...args: string[]): Promise<string | null> =>
 
 interface Rule {
   type: string;
-  age: string;
+  /** Null when it has none. */
+  age: number | null;
   /** As written. Of two lines for the same one only the first counts, unless they ask for the same. Different patterns for one folder all count. */
   path: string;
   /** Everything else that can differ. */
@@ -144,42 +144,51 @@ interface Rule {
 }
 /** The program keeps lines that make something apart from those about what is there. Only the latter, and a few more, have patterns: elsewhere a star is a star. */
 const [MAKES, FINDS, MORE] = ['dDvqQCfFpLcb', 'wexXrR', 'mzZtTaAhH'];
+const TYPE = new RegExp(`^[${MAKES}${FINDS}${MORE}][-!+=~^$?]*$`);
+/** A project, a conversation and a file, as they are named in Claude's temp folder. */
+const INSIDE = ['-x', '00000000-0000-4000-8000-000000000000', 'scratchpad', 'x'];
 
 /**
  * What the rules of systemd-tmpfiles say about the files somewhere below a folder. The rule that is
- * nearest to them counts. `age` is null when they are kept, and undefined when it can't be told.
+ * nearest to them counts. Where it isn't clear whether another one does as well, the shortest time
+ * is given: that is never later than what the system does.
  */
-export function ruleFor(rules: string, folder: string): { age: number | null | undefined; boot: boolean } {
+export function ruleFor(rules: string, folder: string): { age: number | null; boot: boolean } {
   const way = folder.split('/').filter(Boolean);
   const along: Rule[][] = way.map(() => []);
-  let unsure = false;
+  const unclear: Rule[] = [];
   let emptied = false;
   for (const line of rules.split('\n')) {
-    const [type = '', written = '', mode = '-', user = '-', group = '-', age = '-'] = (line.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) ?? []).map((one) => one.replace(/^(["'])(.*)\1$/, '$2'));
-    if (!/^[A-Za-z]/.test(type)) continue;
+    const [type = '', written = '', mode = '-', user = '-', group = '-', time = '-'] = (line.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^ \t\r]+/g) ?? []).map((one) => one.replace(/^(["'])(.*)\1$/, '$2') || '-');
+    const age = ageOf(time);
+    // The program skips a line it can't read, too, such as one with a remark behind it.
+    if (!TYPE.test(type) || !/^(-|[~:]*[0-7]+)$/.test(mode) || [user, group].some((one) => /^(#|\d+[a-z])/.test(one)) || age === undefined) continue;
     const pattern = (FINDS + MORE).includes(type.charAt(0));
-    const all = pattern ? spread(written) : [written];
-    for (const parts of all.map(fill)) {
+    for (const parts of (pattern ? spread(written) : [written]).map(fill)) {
       const same = (part: string, i: number): boolean => (part.includes('\0') || pattern ? matches(part, way[i] ?? '') : part === way[i]);
       if (!parts?.length || !parts.slice(0, way.length).every(same)) continue;
-      const unsettled = parts.some((part) => part.includes('\0'));
-      // A rule about something in there, or one that is only settled on the way, or that not all versions read alike: too much to follow.
-      if (parts.length > way.length || unsettled || all.length > 1) {
-        unsure ||= !type.includes('!');
-        emptied ||= /^[DR]/.test(type) && !unsettled && parts.slice(way.length).every((part) => part === '*');
-      } else along[parts.length - 1]?.push({ type: type.charAt(0), age, path: parts.join('/'), rest: `${mode} ${user} ${group} ${age}`, atBoot: type.includes('!') });
+      const rule: Rule = { type: type.charAt(0), age, path: parts.join('/'), rest: `${mode} ${user} ${group} ${time}`, atBoot: type.includes('!') };
+      const deeper = parts.slice(way.length);
+      const settled = !parts.some((part) => part.includes('\0'));
+      // One about something in there, or that only the system can settle. A folder named in braces or by way of ".." is cleared, but not taken out of the rule above it.
+      if (deeper.length || !settled || (pattern && written.includes('{')) || written.includes('/..')) {
+        unclear.push(rule);
+        emptied ||= settled && (rule.type === 'R' ? deeper.every((part, i) => i < INSIDE.length && matches(part, INSIDE[i] ?? '')) : rule.type === 'D' && !deeper.length);
+      } else along[parts.length - 1]?.push(rule);
     }
   }
 
   // Newer versions spare what a nearer rule protects, older ones do not, so that is not promised.
   const boot = emptied || along.some((here) => [MAKES, FINDS].some((kind) => firsts(here, kind).some(({ type }) => type === 'D' || type === 'R')));
-  // With an age of its own, such a line is about what is in the folder after all.
-  if (unsure || along.flat().some((one) => one.type === 'X' && !one.atBoot && one.age !== '-')) return { age: undefined, boot };
-  const nearest = along.map((here) => here.filter((one) => !one.atBoot)).findLast((here) => here.some((one) => one.type !== 'X')) ?? [];
-  const ages = [...firsts(nearest, MAKES).filter((one) => 'dDvqQC'.includes(one.type)), ...firsts(nearest, FINDS).filter((one) => 'exrR'.includes(one.type))].map((one) => ageOf(one.age));
-  if (ages.includes(undefined) || nearest.some((one) => one.type === 'X')) return { age: undefined, boot };
-  const some = ages.filter((one) => typeof one === 'number');
-  return { age: some.length ? Math.min(...some) : null, boot };
+  const daily = [...along, unclear].map((here) => here.filter((one) => !one.atBoot));
+  const open = daily.pop() ?? [];
+  const near = Math.max(0, daily.findLastIndex((here) => here.some((one) => one.type !== 'X')));
+  const nearest = daily[near] ?? [];
+  // X keeps a folder and not what is in it: that goes by the time of one of the folders above, or by one of its own. Nobody writes one that also covers a folder beside it, whose time the program can take as well.
+  const crossed = [...daily.slice(near).flat(), ...open].filter((one) => one.type === 'X');
+  const above = crossed.length ? daily.flatMap((here) => firsts(here, MAKES)) : [];
+  const ages = [...firsts(nearest, MAKES), ...firsts(nearest, FINDS), ...open, ...above, ...crossed].filter((one) => 'dDvqQCexX'.includes(one.type)).flatMap((one) => one.age ?? []);
+  return { age: ages.length ? Math.min(...ages) : null, boot };
 }
 const firsts = (rules: Rule[], kind: string): Rule[] => rules.filter((one) => {
   if (!kind.includes(one.type)) return false;
@@ -199,32 +208,32 @@ function spread(written: string): string[] {
 function fill(written: string): string[] | null {
   const plain = written.replace(/\[:([a-z]+):\]/g, (all, name: string) => SETS[name] ?? all).replace(/\[[^\]/]*\[[:.=][^/]*?\]\]/g, '\0');
   const filled = plain.replace(/\\(x[\da-f]{2}|[0-7]{3}|.)/gi, (_, code: string) => (/^x[2-7]/i.test(code) ? String.fromCharCode(Number.parseInt(code.slice(1), 16)) : '\0')).replace(/%(.)/g, (_, letter: string) => ({ T: '/tmp', V: '/var/tmp', '%': '%' })[letter] ?? '\0');
-  return filled.startsWith('/') ? filled.split('/').filter(Boolean) : null;
+  return filled.startsWith('/') ? path.posix.normalize(filled).split('/').filter(Boolean) : null;
 }
 
 function matches(pattern: string, name: string): boolean {
   if (name.startsWith('.') && !/^[.\0]/.test(pattern)) return false; // A star is not for what is hidden.
+  const set = (one: string): string => one.replace(/^!/, '^').replace(/([^])-([^])/g, (all, from: string, to: string) => (from > to ? '' : all)).replace(/[\\[\]]/g, '\\$&');
   const source = pattern.replace(/\[[^\]]+\]|[^]/g, (one) =>
-    one === '*' || one === '\0' ? '.*' : one === '?' ? '.' : one.length > 1 ? `[${one.slice(1, -1).replace(/^!/, '^').replace(/[\\[\]]/g, '\\$&')}]` : one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  try {
-    return new RegExp(`^${source}$`).test(name);
-  } catch {
-    return true; // Then it is not settled either way, and no date is given.
-  }
+    one === '*' || one === '\0' ? '.*' : one === '?' ? '.' : one.length > 1 ? `[${set(one.slice(1, -1))}]` : one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${source}$`).test(name);
 }
 
-const UNITS: [RegExp, number][] = [[/^(us|usec|µs|μs)$/, 0.001], [/^(ms|msec)$/, 1], [/^(|s|sec|seconds?)$/, 1000], [/^(m|min|minutes?)$/, 60_000], [/^(h|hr|hours?)$/, 3_600_000], [/^(d|days?)$/, DAY], [/^(w|weeks?)$/, 7 * DAY]];
+const UNITS: [RegExp, number][] = [[/^(us|usec|µs|μs)$/, 0.001], [/^(ms|msec)$/, 1], [/^(|s|sec|seconds?)$/, 1000], [/^(m|min|minutes?)$/, 60_000], [/^(h|hr|hours?)$/, 3_600_000], [/^(d|days?)$/, DAY], [/^(w|weeks?)$/, 7 * DAY], [/^(M|months?)$/, 30.4375 * DAY], [/^(y|years?)$/, 365.25 * DAY]];
 
-/** "10d", "1w 2d", "~12h". Null for none, undefined for a form not known here, such as one that only looks at some of a file's dates. */
+/** "10d", "1w 2d", "~12h". Null for none, undefined for what the system can't read. */
 export function ageOf(written: string): number | null | undefined {
-  const text = written.replace(/^~/, '').trim();
-  if (text === '-' || text === '' || text === 'infinity') return null;
-  if (!/^(\d+\s*[a-zµμ]*\s*)+$/.test(text)) return undefined;
+  if (written === '-' || written === '') return null;
+  const text = written.replace(/^~/, '').replace(/^[abcm]+:/i, '');
+  if (/^[ \t]*infinity[ \t]*$/.test(text)) return null;
+  // A number goes on until no digit follows: there is one way to read a long one, or none.
+  if (!/^[ \t]*((\d+(\.\d+)?|\.\d+)(?![\d.])[ \t]*([a-zµμ]+[ \t]*)?)+$/i.test(text)) return undefined;
   let sum = 0;
-  for (const [, number, unit = ''] of text.matchAll(/(\d+)\s*([a-zµμ]*)/g)) {
+  for (const [, number, unit = ''] of text.matchAll(/(\d+(?:\.\d+)?|\.\d+)[ \t]*([a-zµμ]*)/gi)) {
     const known = UNITS.find(([one]) => one.test(unit));
     if (!known) return undefined;
     sum += Number(number) * known[1];
   }
-  return sum;
+  // Letters in front, as in "m:10d", ask for some of a file's dates only. It goes by all of them here, so "at any time" is all that is never too late.
+  return written.includes(':') ? 0 : sum;
 }

@@ -117,7 +117,7 @@
   {:else}<Nothing icon={FilesIcon} title="No files here yet" text="Whatever Claude puts here shows up by itself, the newest first." />{/if}
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class={['scroll', { beside }]} {@attach long.watch} onkeydown={keys} onfocusin={(event) => long.used(event)}>
+  <div class={['scroll', { beside, inside: place.sessionId !== null }]} {@attach long.watch} onkeydown={keys} onfocusin={(event) => long.used(event)}>
     <div class="all" role="list" aria-label="Files, the newest first" style:height="{long.total}px">
       {#each long.drawn as { row, top } (row.key)}
         {#if 'file' in row}
@@ -125,7 +125,7 @@
           <div class={['row', 'k-' + kind.tone, { chosen: row.key === open, off: file.link !== null }]} role="listitem" style:top="{top}px" style:height="{row.height}px">
             <button data-row={row.key} tabindex={long.stop === row.key ? 0 : -1} aria-current={row.key === open || undefined} aria-disabled={file.link !== null || undefined} title={file.link === null ? file.file : `${file.file} leads to ${store.tidy(file.link)}, not followed`} onclick={() => choose(file)}>
               <Small {file} {kind} size={beside ? 26 : 28} now={beside && row.live} />
-              <span class="words"><span class="title"><Name text={row.name} />{#if row.real && !beside}<span class="real one-line">{row.real}</span>{/if}</span>{#if beside}<span class={['one-line', 'below', { live: row.live }]}>{row.live ? 'Being written' : place.sessionId === null ? talk(file) : inner(file) || kind.word}</span>{/if}</span>
+              <span class="words"><span class="title"><Name text={row.name} keep={file.title ? 0 : undefined} />{#if row.real && !beside}<span class="real one-line">{row.real}</span>{/if}</span>{#if beside}<span class={['one-line', 'below', { live: row.live }]}>{row.live ? 'Being written' : place.sessionId === null ? talk(file) : inner(file) || kind.word}</span>{/if}</span>
             </button>
             {#if !beside}
               <span class="where">
@@ -160,9 +160,12 @@
 
   .scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding: 0 4px 16px 16px; }
   .all { position: relative; }
-  .period { position: absolute; left: 12px; right: 0; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; font-size: 17px; line-height: 22px; }
-  .period .n { letter-spacing: 0; }
-  .row { --cols: minmax(0, 1fr) minmax(0, 0.9fr) 150px 84px 144px; --behind: var(--page); position: absolute; left: 0; right: 0; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 20px; padding: 0 12px; border-radius: 8px; color: var(--soft); }
+  .period { position: absolute; left: 12px; right: 0; display: flex; align-items: last baseline; gap: 8px; padding-bottom: 8px; font-size: 17px; line-height: 22px; }
+  .period .n { color: var(--muted); font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  .scroll { --where: minmax(0, 0.9fr); }
+  /* In one conversation there is only a folder to name. */
+  .inside { --where: minmax(0, 0.35fr); }
+  .row { --cols: minmax(0, 1fr) var(--where) 150px 84px 144px; --behind: var(--page); position: absolute; left: 0; right: 0; display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0 20px; padding: 0 12px; border-radius: 8px; color: var(--soft); }
   .row::after { content: ''; position: absolute; inset: auto 0 0; height: 1px; background: var(--raised); }
   .row:hover { background: var(--raised); --behind: var(--raised); }
   .chosen, .chosen:hover { background: var(--chosen); --behind: var(--chosen); }
@@ -197,7 +200,7 @@
   .beside .row > button { gap: 10px; font-weight: 500; }
   .beside .chosen > button { font-weight: 600; }
   .beside .period { left: 8px; }
-  @container (max-width: 960px) { .row { --cols: minmax(0, 1fr) minmax(0, 0.8fr) 84px 112px; } .kind, .long, .real { display: none; } .short { display: inline; } .where { flex-direction: column; align-items: stretch; gap: 0; line-height: 19px; } .scroll:not(.beside) { padding-left: 8px; } }
+  @container (max-width: 960px) { .row { --cols: minmax(0, 1fr) var(--where) 84px 112px; } .kind, .long, .real { display: none; } .short { display: inline; } .where { flex-direction: column; align-items: stretch; gap: 0; line-height: 19px; } .scroll:not(.beside) { padding-left: 8px; } }
   /* As narrow as a page: where it is goes under the name. */
   @container (max-width: 620px) {
     .tools:not(.beside) { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -209,4 +212,5 @@
     .changed { grid-area: 1 / 2 / 3 / 3; }
     .size { display: none; }
   }
+  @container (max-width: 330px) { .scroll:not(.beside) .row { --cols: minmax(0, 1fr); } .changed { display: none; } }
 </style>

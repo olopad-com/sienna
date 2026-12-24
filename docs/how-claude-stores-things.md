@@ -61,7 +61,7 @@ Tested with 2.1.358 on Linux, with conversations and scratchpads of every age.
 
 | System | What it deletes in the temp folder |
 | --- | --- |
-| Linux with systemd | What was neither read nor changed for the time in the rules of `systemd-tmpfiles`, once a day. 10 days on Ubuntu since 25.10, Debian 13 when newly installed, Fedora, Arch and openSUSE Tumbleweed; 30 on Ubuntu 24.04. Older ones delete nothing by age. Sienna asks the system for its rules and for your own (`systemd-tmpfiles --cat-config`, also with `--user`), and gives no date where it can't follow them. |
+| Linux with systemd | What was neither read nor changed for the time in the rules of `systemd-tmpfiles`, once a day. 10 days on Ubuntu since 25.10, Debian 13 when newly installed, Fedora, Arch and openSUSE Tumbleweed; 30 on Ubuntu 24.04. Older ones delete nothing by age. Sienna asks the system for its rules and for your own (`systemd-tmpfiles --cat-config`, also with `--user`), and goes by the shortest time where it isn't clear which of them count. |
 | Other Linux | Not known. No date. |
 | Linux in WSL | As that Linux does it. A restart is every start of it there, and Windows stops it when nothing runs in it. |
 | macOS since 14 | What was neither read nor changed for four days, every night. In the folder of `$TMPDIR`, what was not read for three days. |

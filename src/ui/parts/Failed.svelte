@@ -4,7 +4,7 @@
 </script>
 
 <div>
-  <h1>This can’t be opened</h1>
+  <h2>This can’t be opened</h2>
   <p class="soft">{error.message}</p>
   <button class="button" onclick={() => void store.refresh()}>Look again</button>
 </div>

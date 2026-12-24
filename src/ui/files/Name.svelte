@@ -2,7 +2,7 @@
   import { splitName } from './names.ts';
 
   /** A name that loses its middle where there is no room, so that the ending can still be read. */
-  let { text, keep }: { text: string; /** How much of the ending always stays. */ keep?: number } = $props();
+  let { text, keep }: { text: string; /** How much of the ending always stays. A title has none, and is cut at its end. */ keep?: number | undefined } = $props();
   const [start, end] = $derived(splitName(text, keep));
 </script>
 

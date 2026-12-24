@@ -1,5 +1,6 @@
 # Builds Sienna for every system and puts the files in a draft release.
-# Start it by pushing a tag such as v1.0.0, or by hand to only test and build. By hand it can also do a part of that, to hunt a fault:
+# Start it by pushing a tag such as v1.0.0, or by hand to only test and build. While the repository is private, every minute counts against
+# what the organisation has free, on macOS ten times as much as on Linux. So by hand it does what no other computer can do, or a part of that:
 #   gh workflow run release.yml -f system=windows -f checks=ui -f scenario='closing the window'
 name: Release
 
@@ -11,11 +12,11 @@ on:
       system:
         description: Where to run
         type: choice
-        options: [all, linux, windows, macos, windows and macos]
-        default: all
+        options: [windows and macos, windows, macos, linux, all]
+        default: windows and macos
       checks:
-        description: What to run. Take out what isn’t needed
-        default: types unit electron cuts ui package
+        description: What to run, of types unit electron cuts ui package
+        default: unit ui package
       scenario:
         description: Of the window tests (ui), only those with this in their name
 
@@ -98,6 +99,7 @@ jobs:
             release/*.deb
             release/*.AppImage
           if-no-files-found: error
+          retention-days: 3 # A release takes them at once. Kept longer, they fill what is free.
 
   release:
     # Only for a tag that was pushed: started by hand, a run may have left something out. It is skipped unless every system passed.

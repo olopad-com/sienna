@@ -108,7 +108,7 @@ h1, h2, h3 { font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
 h1:focus { outline: none; }
 h1 { font-size: 28px; line-height: 1.15; letter-spacing: -0.03em; }
 h2 { font-size: 18px; line-height: 1.3; letter-spacing: -0.015em; }
-p { text-wrap: pretty; }
+p, .soft, .muted, .small { text-wrap-style: pretty; }
 svg.lucide { flex: none; }
 
 .tone { color: var(--tone); }
@@ -116,7 +116,8 @@ svg.lucide { flex: none; }
 /* A see-through picture with dark ink lies on something light, wherever it is shown. */
 .light { --under: var(--document); }
 .dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
-.dot.beats { animation: breathe 1.6s ease-in-out infinite; }
+/* It lies over the button that a row is. */
+.dot.beats { animation: breathe 1.6s ease-in-out infinite; pointer-events: none; }
 .code-comment { color: var(--code-comment); } .code-keyword { color: var(--code-keyword); } .code-string { color: var(--code-string); } .code-number { color: var(--code-number); } .code-name { color: var(--code-name); }
 .code-type { color: var(--code-type); } .code-property { color: var(--code-property); } .code-sign { color: var(--code-sign); } .code-wrong { color: var(--code-wrong); }
 

@@ -88,7 +88,7 @@
 {:else if preview}
   {const { manifest } = $derived(preview)}
   <article>
-    <p class="soft lead">Made on {dateOnly(Date.parse(manifest.created))} on {PLATFORMS[manifest.platform] ?? 'another computer'}, {count(manifest.files, 'file')}, {formatBytes(manifest.bytes)}.</p>
+    <p class="soft lead">Made on {dateOnly(Date.parse(manifest.created))} on {PLATFORMS[manifest.platform] ?? 'another computer'}, {count(manifest.files, 'file')}, {formatBytes(manifest.bytes)} before compression.</p>
 
     <h2>If something is already here</h2>
     <Choice bind:value={mode} label="If something is already here" options={[
@@ -112,7 +112,7 @@
             {#if target?.folder}<span class="path">{store.tidy(target.folder)}</span>{:else}<span class="muted">Its folder was {project.folder ?? 'unknown'}</span>{/if}
             <button class="link" onclick={() => void choose(project.id)}>{target?.folder ? 'Change' : 'Choose a folder'}</button>
             {#if target?.folder === project.suggestedFolder && project.suggestedFolder}
-              <span class="muted small">{[!project.folderExists && 'This folder doesn’t exist yet. Claude will know the project once it does.', project.here.notes + project.here.conversations > 0 && `Already here: ${count(project.here.notes, 'note')} and ${count(project.here.conversations, 'conversation')}.`].filter(Boolean).join(' ')}</span>
+              <span class="muted small">{[!project.folderExists && 'This folder doesn’t exist yet. Claude will know the project once it does.', project.here.notes + project.here.conversations > 0 && `Already here: ${[project.here.notes && count(project.here.notes, 'note'), project.here.conversations && count(project.here.conversations, 'conversation')].filter(Boolean).join(' and ')}.`].filter(Boolean).join(' ')}</span>
             {/if}
           </div>
         </li>
@@ -133,7 +133,7 @@
   </article>
   <footer>
     {#if working}<Progress />{:else}
-      <button class="button primary" disabled={!chosen.length && !personal} onclick={() => void go()}>Restore {!chosen.length && personal ? 'settings' : chosen.length === 1 ? (preview.projects.find((one) => one.id === chosen[0]?.[0])?.name ?? '') : count(chosen.length, 'project')}</button>
+      <button class="button primary" disabled={!chosen.length && !personal} onclick={() => void go()}>{!chosen.length ? (personal ? 'Restore settings' : 'Choose a project first') : `Restore ${chosen.length === 1 ? (preview.projects.find((one) => one.id === chosen[0]?.[0])?.name ?? '') : count(chosen.length, 'project')}`}</button>
       <button class="button quiet" onclick={() => store.back()}>Cancel</button>
       <span class="muted small">{mode === 'add' ? 'Only adds what is missing' : 'Replaces what is here now'}{leftOut ? ', without MCP servers and allowed tools' : ''}. You can undo it under Changes.</span>
     {/if}
@@ -156,15 +156,16 @@
   .results strong { display: block; font-weight: 600; }
   .to { padding: 11px 14px 11px 0; display: flex; flex-wrap: wrap; gap: 0 12px; }
   .to .small { flex-basis: 100%; }
-  @container (max-width: 520px) { .runs { margin-left: 14px; } .runs li { grid-template-columns: 1fr; } .results li { grid-template-columns: 1fr auto; } .results .path { grid-row: 2; grid-column: 1 / -1; } li { grid-template-columns: 1fr; gap: 0; } .to { padding: 0 14px 12px 46px; } }
   .personal { margin: 16px -14px 0; }
   .personal :global(.words) { max-width: 62ch; }
   .runs { margin: 0 14px 0 46px; display: grid; gap: 4px; }
   .runs li { grid-template-columns: minmax(170px, 4fr) 8fr; align-items: baseline; gap: 4px 16px; padding: 8px 14px; background: var(--raised); }
   .runs .small, .more { display: block; }
   .runs code { font: 14px/1.5 var(--mono); color: var(--soft); overflow-wrap: anywhere; }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
-  footer .small { margin-left: 6px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; background: var(--surface); }
+  footer .quiet { margin-right: 6px; }
+  footer .primary { white-space: normal; overflow-wrap: anywhere; padding-block: 6px; }
   @container (max-width: 640px) { article, footer { padding-left: 26px; padding-right: 26px; } }
-  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .small { margin-left: 0; } }
+  @container (max-width: 520px) { .runs { margin-left: 14px; } .runs li { grid-template-columns: 1fr; } .results li { grid-template-columns: 1fr auto; } .results .path { grid-row: 2; grid-column: 1 / -1; } li { grid-template-columns: 1fr; gap: 0; } .to { padding: 0 14px 12px 46px; } }
+  @container (max-width: 520px) { article { padding-left: 20px; padding-right: 20px; } footer { padding-left: 20px; padding-right: 20px; } footer .quiet { margin-right: 0; } }
 </style>

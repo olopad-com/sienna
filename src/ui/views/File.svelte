@@ -194,13 +194,15 @@
       {#if gone}<span class="deleted">Deleted</span>{/if}
       {#if file?.title}<span class="one-line">{baseName(name)}</span>{/if}
       {#if bytes > 0 && shape !== 'link'}<span>{formatBytes(bytes)}</span>{/if}
-      {#if modified}<span class={['when', { live }]}><span>{fullDate(modified)}</span>{#if live}<strong>Being written</strong>{/if}</span>{/if}
-      {#if file?.goes != null && !gone}<span class={['goes', { soon: isSoon(file.goes, now) }]} title={rules}>Expires {expires(file.goes, now)}</span>{/if}
-      <span class={['more', { facts: shape === 'text' || shape === 'image' || shape === 'video' || shape === 'audio' }]}>
+      {#if modified}<span class={['when', { live }]}><span>{fullDate(modified)}</span>{#if live}<strong><span class="dot beats"></span>Being written</strong>{/if}</span>{/if}
+      {const due = $derived(gone ? null : (file?.goes ?? null))}
+      <span class={['more', { facts: shape === 'text' || shape === 'image' || shape === 'video' || shape === 'audio', due: due !== null }]}>
+        {#if due !== null}<span class={['one-line', { soon: isSoon(due, now) }]} title={rules}>Expires {expires(due, now)}</span>{/if}
         {#if told?.lines}<span>{count(told.lines, 'line')}</span>{/if}
         {#if size && !name.endsWith('.svg')}<span>{size.width} × {size.height}</span>{/if}
         {#if length}<span>{timeOf(length)}</span>{/if}
-        <button class="place" title="Open this folder in the file browser" onclick={home}><FolderOpen size={15} />in {folder}</button>
+        <!-- With the keyboard on it, it comes in sight where it has no room, and the others go. -->
+        <button class="place" title="Open this folder in the file browser" onclick={home} onblur={(event) => event.currentTarget.parentElement?.scrollTo(0, 0)}><FolderOpen size={15} />in {folder}</button>
       </span>
     {/snippet}
     <button class={['button quiet talk', { unknown: talk === null }]} title="Open its conversation: {talk}" onclick={() => store.open({ at: 'conversation', projectId, sessionId, message: null })}><Talk size={18} /><span class="label">Its conversation</span></button>
@@ -262,16 +264,16 @@
   /* One in the place of the other, so that a log which is no longer written stays where it is. */
   .when { display: inline-grid; }
   .when > * { grid-area: 1 / 1; }
-  .when strong { font-weight: 600; }
+  .when strong { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .live > span { visibility: hidden; }
   .deleted, .soon { color: var(--warn); font-weight: 600; }
-  /* What a file still learns about itself, such as its lines, must not move its text: it gets the room that is left in the last row. */
-  /* Being looked at moves the date, which moves nothing else. */
-  .goes { min-width: 148px; }
-  .more { flex: 1 1 140px; min-width: 0; height: 1lh; margin-left: -14px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 0 14px; }
-  .facts { flex-basis: 196px; }
-  @container (max-width: 700px) { .more { flex-basis: 0; } }
-  .more::before { content: ''; height: 1lh; }
+  /* What a file still learns about itself, such as its lines, must not move its text, and neither must the date it expires on, which moves when it is looked at: they get the room that is left in the last row, however much they say. */
+  .more { --due: 0px; flex: 1 1 calc(140px + var(--due)); min-width: 0; height: 1lh; margin-left: -14px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 0 14px; }
+  /* As wide as "Expires from 28 Sept 2027", which is always there, if need be cut short. */
+  .due { --due: 170px; margin-left: 0; }
+  .facts { flex-basis: calc(196px + var(--due)); }
+  @container (max-width: 700px) { .more { flex-basis: var(--due); } }
+  .more:not(.due)::before { content: ''; height: 1lh; }
   .place { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; }
   .place:hover { color: var(--ink); }
   .tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; }

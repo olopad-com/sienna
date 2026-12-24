@@ -24,7 +24,7 @@
   const suggestion = $derived(lost && project?.conversations ? service.suggest(projectId).then((list) => list[0]) : null);
   let kept = $state.raw<Awaited<ReturnType<typeof service.browse>> | null>(null);
   $effect(() => {
-    void [store.round, project?.files];
+    void [store.round, project?.files, project?.scratchpadBytes];
     let gone = false;
     void service.browse(projectId).then((found) => !gone && (kept = found), () => undefined);
     return () => (gone = true);
@@ -125,8 +125,9 @@
       {@render part({ ...noteKind('project'), icon: Notes }, count(project.notes, 'memory note'), project.noteBytes, 'Read at the start of every session. They stay until you or Claude remove them.', project.notes ? () => notes() : null, 'Show notes',
         types.map((one) => ({ ...one, open: () => notes(one.type) })))}
       {@render part(TALK, count(project.conversations, 'conversation'), project.conversationBytes, fates.talks, project.conversations ? conversations : null, 'Show conversations', [])}
-      {@render part(SORT_KINDS.media, project.files === null ? 'Files' : count(kept?.filesTotal ?? project.files, 'file'), project.scratchpadBytes,
-        fates.files, project.files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
+      {const files = $derived(kept?.filesTotal ?? project.files)}
+      {@render part(SORT_KINDS.media, files === null ? 'Files' : count(files, 'file'), kept?.filesTotal ? kept.bytes : project.scratchpadBytes,
+        fates.files, files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
         sorts.map((one) => ({ ...one, open: () => store.browse(one.sort === 'media' ? { place, show: 'gallery', only: null } : { place, show: 'latest', only: one.sort }) })))}
     </div>
     {#if pictures.length}

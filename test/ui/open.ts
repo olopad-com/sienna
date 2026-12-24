@@ -41,7 +41,7 @@ export async function open(options: { width?: number; height?: number; prepare?:
   const complaints: string[] = [];
   const launch = async (): Promise<Pick<Opened, 'app' | 'page'>> => {
     const app = await _electron.launch({
-      ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
+      ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data },
     });
     const page = await app.firstWindow();
     page.setDefaultTimeout(15_000); // A slow computer is no fault. What never happens still fails.

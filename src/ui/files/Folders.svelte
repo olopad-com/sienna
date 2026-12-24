@@ -22,7 +22,7 @@
   interface Row extends LongRow {
     rank: number;
     name: string;
-    /** In small next to its name: the name on the disk, or where a link leads. */
+    /** In small next to its name: what it is, the name on the disk, or where a link leads. */
     about: string;
     kind: Kind;
     word: string;
@@ -63,7 +63,7 @@
         const { bytes, modified, goes } = inner;
         const name = inner.type === 'project' ? store.name(inner.place.projectId ?? '') : inner.name;
         const key = keyOf(inner.place);
-        return { key, stops: [key], text: name, rank: RANKS[inner.type] ?? 2, name, about: '', kind, word: kind.word, bytes, modified, goes, inner, live: inner.running ? ('Open now' as const) : ('' as const) };
+        return { key, stops: [key], text: name, rank: RANKS[inner.type] ?? 2, name, about: kind.about ?? '', kind, word: kind.word, bytes, modified, goes, inner, live: inner.running ? ('Open now' as const) : ('' as const) };
       }),
       ...folder.files.map((file) => {
         const kind = fileKind(file);
@@ -143,7 +143,7 @@
           <div class="name" role="cell">
             <button data-row={row.key} tabindex={long.stop === row.key ? 0 : -1} aria-current={row.key === open || undefined} aria-disabled={row.file?.link != null || undefined} onclick={() => choose(row)}>
               <Small file={row.file} kind={row.kind} size={upper && !beside ? 34 : beside ? 26 : 28} now={beside && row.live !== ''} />
-              <span class="words"><span class="title"><Name text={row.name} />{#if row.about && !beside}<span class="about one-line" title={row.about}>{row.about}</span>{/if}</span>{#if beside && row.live}<span class="live small">{row.live}</span>{:else if beside && row.file?.link != null}<span class="about one-line" title={row.about}>{row.about}</span>{/if}</span>
+              <span class="words"><span class="title"><Name text={row.name} keep={row.file?.title || row.inner?.type === 'session' ? 0 : undefined} />{#if row.about && !beside}<span class="about one-line" title={row.about}>{row.about}</span>{/if}</span>{#if beside && row.live}<span class="live small">{row.live}</span>{:else if beside && row.file?.link != null}<span class="about one-line" title={row.about}>{row.about}</span>{/if}</span>
             </button>
             {#if row.inner?.pictures.length && !beside}
               <span class="glimpse" aria-hidden="true">{#each row.inner.pictures as one (one.path)}{const facts = $derived(factsOf(one))}{#if facts !== 'broken'}<img alt="" class={facts?.behind} {@attach thumb(one.path, one.modified)} />{/if}{/each}</span>
@@ -166,7 +166,7 @@
 {#if !beside}<Weight {folder} />{/if}
 
 <style>
-  .table { --cols: minmax(0, 1fr) minmax(0, 230px) 92px 218px 140px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .table { --cols: minmax(0, 1fr) minmax(0, 230px) 92px 218px 146px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .heads, .row { display: grid; grid-template-columns: var(--cols); align-items: center; }
   .heads { flex: none; height: 40px; padding: 0 16px; font-size: 14px; color: var(--muted); }
   .heads > span { padding: 0 12px; }
@@ -201,10 +201,11 @@
   .glimpse img { width: 42px; height: 28px; object-fit: cover; border-radius: 4px; background: var(--raised); }
   .upper .glimpse img { width: 52px; height: 36px; }
   .glimpse .light { background: var(--document); }
-  .kind { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
+  /* What has no room beside the word goes below it. */
+  .kind { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; max-height: 40px; overflow: hidden; line-height: 20px; white-space: nowrap; }
   .kind .tone { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
   .k-asleep .kind .tone { font-weight: 500; }
-  .detail { flex: 0 100 auto; font-size: 14px; color: var(--muted); }
+  .detail { flex: 0 1 auto; font-size: 14px; color: var(--muted); }
   .size { text-align: right; white-space: nowrap; }
   .expires { white-space: nowrap; font-size: 14px; }
   .expires::first-letter { text-transform: uppercase; }
@@ -230,9 +231,9 @@
 
   @container (min-width: 1400px) { .table:not(.beside) { --cols: minmax(0, 1.5fr) minmax(0, 1fr) 120px 280px 170px; } }
   @container (max-width: 1060px) {
-    .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 132px 136px; }
+    .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 132px 146px; }
     .long, .follow { display: none; }
-    .kind .tone { white-space: normal; line-height: 1.25; }
+    .kind .tone { white-space: normal; }
     .short { display: inline; }
     .heads, .table:not(.beside) .scroll { padding-left: 8px; }
     .table:not(.beside) .row:not(.off) .about { display: none; }
@@ -240,12 +241,12 @@
   }
   /* What the list is sorted by stays in sight. */
   @container (max-width: 812px) {
-    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 124px 136px; }
+    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 124px 146px; }
     .kinds:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 124px; }
     .table:not(.beside, .kinds) .kind, .kinds .expires { display: none; }
   }
   @container (max-width: 620px) {
-    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 136px; }
+    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 146px; }
     .kinds:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 150px) 98px; }
     .glimpse, :is(.expiring, .kinds) .changed, .table:not(.expiring) .expires { display: none; }
   }
@@ -255,7 +256,7 @@
     .expiring .row:has(.follow) .changed { display: flex; }
   }
   @container (max-width: 430px) {
-    .table:not(.beside) { --cols: minmax(0, 1fr) 136px; }
+    .table:not(.beside) { --cols: minmax(0, 1fr) 146px; }
     .table:not(.beside, .sizes) .size, .sizes .changed { display: none; }
   }
   @container (max-width: 330px) {

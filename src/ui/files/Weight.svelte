@@ -24,7 +24,7 @@
   // Where nothing is asked, the last answer is that of another folder.
   const parts = $derived(folder.counted && bytes ? (weights.value ?? []) : []);
   const total = $derived(parts.reduce((sum, one) => sum + one.bytes, 0));
-  const kindOf = (sort: Weight['sort']): Kind => (sort === 'packages' ? { ...folderKind('packages'), word: 'Packages' } : SORT_KINDS[sort]);
+  const kindOf = (sort: Weight['sort']): Kind => (sort === 'packages' ? folderKind('packages') : SORT_KINDS[sort]);
   const top = $derived(folder.place.folder === '' && folder.place.area === 'scratchpad');
   const rules = $derived(store.library && rulesOf(store.library.expiry, store.nameOf, (path) => store.tidy(path)));
 </script>

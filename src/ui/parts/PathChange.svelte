@@ -69,6 +69,7 @@
   .new { color: var(--accent-hover); font-weight: 600; }
   .none { color: var(--soft); }
   .action { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+  .action > :global(.button) { min-width: 0; white-space: normal; overflow-wrap: anywhere; padding-block: 6px; }
   .new { display: inline-block; max-width: 100%; vertical-align: top; animation: light 0.5s var(--ease); }
   @container (max-width: 520px) { dl { grid-template-columns: 1fr; gap: 0; padding: 16px; } dt:not(:first-child) { margin-top: 10px; } dd { font-size: 18px; } .action, .load { grid-column: 1; } .action { padding-top: 12px; } .load { margin-top: 8px; gap: 0 16px; } }
   @keyframes light { from { color: var(--muted); clip-path: inset(0 100% 0 0); } }

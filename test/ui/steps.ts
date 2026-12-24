@@ -31,6 +31,15 @@ export const slow = (o: Opened, ms: number, only?: keyof ServiceApi): Promise<vo
     return said;
   });
 }, [ms, only] as const);
+/** Makes everything so much larger or smaller, and waits until it has its place. */
+export async function zoomed(o: Opened, by: number): Promise<void> {
+  const ratio = await o.app.evaluate(({ BrowserWindow, screen }, by) => {
+    const window = BrowserWindow.getAllWindows()[0]!;
+    window.webContents.setZoomFactor(by);
+    return by * screen.getDisplayMatching(window.getBounds()).scaleFactor;
+  }, by);
+  await until(`the window at ${by}`, () => o.page.evaluate((ratio) => Math.abs(devicePixelRatio - ratio) < 0.02 && new Promise<boolean>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))), ratio));
+}
 /** Counts from here on how often the window asks each question. */
 export const counted = (o: Opened): Promise<(what: keyof ServiceApi) => Promise<number>> => o.app.evaluate(({ ipcMain }) => {
   const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };

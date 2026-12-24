@@ -23,13 +23,13 @@
       <ul>
         {#each items as item (item.id)}
           <li class={{ undone: item.undone }}>
-            <div class="words"><strong>{item.title}</strong>{#if item.unfinished}<span class="small cut">Cut off half-way. Some files may be in the wrong place until you put them back.{item.why ? ` ${item.why}` : ''}</span>{/if}<span class="soft small">{store.short(item.detail, undefined)}</span><span class="muted small">{fullDate(item.time)}{item.interrupted ? ', cut off and put back' : item.undone ? ', undone' : ''}</span></div>
+            <div class="words"><strong>{item.title}</strong>{#if item.unfinished}<span class="small cut">Cut off half-way. Some files may be in the wrong place until you put them back.{item.why ? ` ${item.why}` : ''}</span>{/if}<span class="soft small">{store.short(item.detail, undefined)}</span><span class="muted small">{fullDate(item.time)}{item.interrupted ? ', cut off and put back' : item.undone ? ', undone' : ''}{item.bytes ? `, ${formatBytes(item.bytes)} set aside` : ''}</span></div>
             {#if item.unfinished}<button class="button primary" onclick={() => void store.undo(item.id, item.title).then(() => round++)}>Put everything back</button>{/if}
             {#if item.undoable}<button class="button on-raised" onclick={() => void store.undo(item.id, item.title).then(() => round++)}>Undo</button>{/if}
             {#if !item.unfinished}
               <button class="button quiet" onclick={() => (store.question = {
                 title: 'Forget this change?', text: forgetting(item), yes: 'Forget it', doing: 'Deleting',
-                run: async () => { await service.forget(item.id); round++; } })}>Forget{item.bytes ? `, frees ${formatBytes(item.bytes)}` : ''}</button>
+                run: async () => { await service.forget(item.id); round++; } })}>Forget</button>
             {/if}
           </li>
         {/each}

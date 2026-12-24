@@ -127,7 +127,7 @@
     {#each help.slice(0, 4) as project (project.id)}
       <button class="help k-lost" data-row={project.id} tabindex={stop === project.id ? 0 : -1} onclick={() => store.open({ at: 'project', projectId: project.id }, walking)} aria-current={store.view.at === 'project' && store.view.projectId === project.id}>
         <Glyph kind={LOST} />
-        <span class="words"><strong class="one-line">{store.name(project.id)}</strong><span class="one-line small">{project.memoryLink?.broken ? 'The memory it shares is gone' : 'Its folder was renamed, moved or deleted'}</span></span>
+        <span class="words"><strong class="one-line">{store.name(project.id)}</strong><span class="small">{project.memoryLink?.broken ? 'The memory it shares is gone' : 'Its folder was renamed, moved or deleted'}</span></span>
       </button>
     {/each}
     {#if help.length > 4}<p class="muted small rest">and {help.length - 4} more, marked in the list of projects</p>{/if}
@@ -191,4 +191,5 @@
   .rest { padding: 6px 10px; }
   .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; padding: 0 4px 6px; }
   .none { padding: 18px 14px; display: grid; gap: 8px; justify-items: start; }
+  @container (max-width: 330px) { .help { gap: 10px; padding: 9px 8px; } }
 </style>

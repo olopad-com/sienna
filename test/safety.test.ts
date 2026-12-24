@@ -875,6 +875,7 @@ test('what the system refuses is said in words', (t) => {
   assert.equal(inWords(failed('EPERM', { path: 'C:\\a', dest: 'D:\\a' })), 'C:\\a or D:\\a can’t be changed. Another program may be using it, or Sienna is not allowed to change it. Close programs that have it open, then try again.');
   assert.equal(inWords(failed('ENOSPC')), 'The drive is full. Make some room, then try again.');
   assert.equal(inWords(failed('EBUSY')), 'Another program is using one of the files. Close it, then try again.');
+  assert.equal(inWords(failed('ENOENT', { path: '/media/usb/all.sienna' })), '/media/usb/all.sienna is no longer there, or the folder it belongs in is gone.');
   assert.equal(inWords(failed('ELOOP')), 'ELOOP: what the system says');
   assert.equal(inWords(Object.assign(new Error('Claude is writing.'), { code: 'EACCES' })), 'Claude is writing.', 'what Sienna says itself stays');
 });

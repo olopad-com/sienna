@@ -23,13 +23,13 @@ export const dateOnly = (time: number): string => DATE_YEAR.format(time);
 export function expires(goes: number, now = Date.now()): string {
   if (goes <= now) return 'any time now';
   const days = Math.round((startOfDay(goes) - startOfDay(now)) / day);
-  return `from ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : (new Date(goes).getFullYear() === new Date(now).getFullYear() || days < 180 ? DATE : DATE_YEAR).format(goes)}`;
+  return `from ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : (new Date(goes).getFullYear() === new Date(now).getFullYear() || days < 31 ? DATE : DATE_YEAR).format(goes)}`;
 }
 /** Today or tomorrow. */
 export const isSoon = (goes: number | null, now = Date.now()): boolean => goes !== null && startOfDay(goes) - startOfDay(now) < 1.5 * day;
 
-/** "10 days", "12 hours". */
-export const lasting = (days: number): string => (days < 2 && days % 1 ? count(Math.max(1, Math.round(days * 24)), 'hour') : count(Math.round(days), 'day'));
+/** "10 days", "12 hours". Never longer than it is. */
+export const lasting = (days: number): string => (days < 2 && days % 1 ? count(Math.max(1, Math.floor(days * 24)), 'hour') : count(Math.floor(days), 'day'));
 const because = (by: string | null, name: (folder: string) => string): string => (by === null ? '' : `, because of the settings of ${name(by)}`);
 /** Everything that deletes scratchpads by itself, in the order in which it comes to most of them. */
 export function rulesOf({ days, desktop, by, paused, temp }: Expiry, name: (folder: string) => string, tidy: (path: string) => string): string {

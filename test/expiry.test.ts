@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Browser } from '../src/core/browse.ts';
-import { ageOf, clearing, DAY, keeping, ruleFor, type Clearing } from '../src/core/expiry.ts';
+import { ageOf, clearing, DAY, keeping, ownRules, ruleFor, type Clearing } from '../src/core/expiry.ts';
 import { ClaudeLibrary } from '../src/core/library.ts';
 import { folderName, shortScratchpadName } from '../src/core/paths.ts';
 import type { Conversation, Expiry, Temp } from '../src/core/types.ts';
@@ -14,7 +14,7 @@ import { bench, type Bench } from './help.ts';
 
 const HOUR = 3_600_000;
 const pad = '/tmp/claude-1000';
-const rule = (rules: string, folder = pad): [number | null | undefined, boolean] => (({ age, boot }): [number | null | undefined, boolean] => [age && age / DAY, boot])(ruleFor(rules, folder));
+const rule = (rules: string, folder = pad): [number | null, boolean] => (({ age, boot }): [number | null, boolean] => [age && age / DAY, boot])(ruleFor(rules, folder));
 
 test('what the usual systems do with /tmp', () => {
   // As their packages have it, with other lines around it.
@@ -49,7 +49,7 @@ test('the rule that is nearest to the files counts', () => {
   assert.deepEqual(rule(`${system}R! /tmp/claude-*`), [10, true]);
   // What a restart does was tried with systemd 255 and 259, which don't agree here. The older ones empty /tmp all the same.
   for (const line of ['x /tmp/claude-*', 'd /tmp/claude-1000 0700 - - -']) assert.deepEqual(rule(`D /tmp 1777 root root 10d\n${line}`), [null, true], line);
-  assert.deepEqual(rule('D /tmp 1777 root root 10d\nx /tmp/claude-1000/-home-anna'), [undefined, true]);
+  assert.deepEqual(rule('D /tmp 1777 root root 10d\nx /tmp/claude-1000/-home-anna'), [10, true], 'what is kept in there keeps nothing else');
   assert.deepEqual(rule('q /tmp 1777 root root -\nD /tmp 1777 root root 30d'), [null, false], 'an earlier line for the same path replaces it');
   assert.deepEqual(rule('q /tmp 1777 root root 10d\nD /tmp 1777 root root 10d'), [10, true], 'but not when it asks for the same');
   assert.deepEqual(rule(`${system}e /tmp/claude-* - - - 30d\ne /tmp/claude-1000 - - - 3d`), [3, false], 'two patterns are two rules');
@@ -58,29 +58,63 @@ test('the rule that is nearest to the files counts', () => {
   for (const type of ['d', 'D', 'v', 'q', 'Q', 'C']) assert.deepEqual(rule(`${system}${type} /tmp/claude-* 0700 - - 30d`), [10, false], `a star is a star after ${type}`);
   assert.deepEqual(rule(`${system}z /tmp/claude-10?0 0700`), [null, false], 'any line for a folder takes it out of the rule above it');
   assert.deepEqual(rule(`${system}x /tmp/claude-[!2]*`), [null, false]);
-  assert.deepEqual(rule(`${system}X /tmp/*\nx /tmp/claude-*`), [undefined, false], 'which of these goes first is a question of their order');
+  assert.deepEqual(rule(`${system}X /tmp/*\nx /tmp/claude-*`), [10, false], 'which of these goes first is a question of their order');
 });
 
-test('where a rule can’t be followed there is no date', () => {
+test('where it isn’t clear which rules count, the shortest time does', () => {
   const system = 'q /tmp 1777 root root 10d\n';
-  for (const odd of ['x /tmp/claude-%U', 'x /tmp/*/scratch', 'x /tmp/claude-1000/-home-*', 'x "/tmp/claude\\0551000"', 'e /tmp - - - mM:3d', 'e /tmp - - - "3 fortnights"']) assert.deepEqual(rule(system + odd), [undefined, false], odd);
-  // Braces count for some kinds of lines only, and X with an age is a rule for what is in the folder.
-  for (const odd of ['e /tmp/{claude-1000,scratch} - - - 1d', 'e /tmp/[[:graph:]]laude-1000 - - - 1d', 'X /tmp/claude-1000 - - - 1d']) assert.deepEqual(rule(system + odd), [undefined, false], odd);
-  assert.deepEqual(rule(`${system}x /tmp/other-{a,b}\nd /tmp/{claude-1000,x} - - - 1d`), [10, false]);
-  assert.deepEqual(rule(`${system}x /tmp/{a,b}`), [10, false]);
+  // About something in there, or for the system to settle.
+  for (const line of ['x /tmp/claude-1000/-home-anna', 'x /tmp/claude-1000/-home-*', 'x /tmp/*/scratch', 'x /tmp/claude-%U', 'e /tmp/claude-1000/* - - - 30d', 'x "/tmp/claude\\0551000"', 'x /%b', 'e /tmp/[[:graph:]]laude-1000 - - - 30d']) assert.deepEqual(rule(system + line), [10, false], line);
+  for (const line of ['e /tmp/claude-1000/* - - - 1d', 'e /tmp/claude-*/*/*/scratchpad - - - 1d', 'e /tmp/[[:graph:]]laude-1000 - - - 1d', 'e "/tmp/claude\\0551000" - - - 1d', 'e /tmp/../tmp/claude-1000 - - - 1d']) assert.deepEqual(rule(system + line), [1, false], line);
+  assert.deepEqual(rule(`${system}d /tmp/claude-1000 0700 - - 30d\nx /tmp/claude-1000/-home-anna`), [30, false], 'the rule above the nearest is no part of it');
+  assert.deepEqual(rule('D /tmp 1777 root root -\nx /tmp/claude-1000/-home-anna'), [null, true]);
+  // Names in braces are cleared, but not taken out of the rule above them.
+  assert.deepEqual(rule(`${system}e /tmp/{claude-1000,scratch} - - - 1d`), [1, false]);
+  for (const line of ['x /tmp/{claude-1000,scratch}', 'x /tmp/{claude-1000}', 'e /tmp/{claude-1000} - - - 30d', 'x /tmp/{a,b}', 'x /tmp/other-{a,b}\nd /tmp/{claude-1000,x} - - - 1d']) assert.deepEqual(rule(system + line), [10, false], line);
+  // X goes by the time of a folder above, or by one of its own.
+  for (const line of ['D /tmp 1777 root root -', 'q /tmp 1777 root root 10d', 'e /tmp - - - 10d']) assert.equal(rule(`${line}\nX /tmp/claude-1000 - - - 1d`)[0], 1, line);
+  assert.deepEqual(rule(`${system}X /tmp/claude-1000 - - - 30d`), [10, false]);
+  assert.deepEqual(rule(`${system}x /tmp/claude-1000\nX /tmp/claude-1000/-home-anna`), [10, false]);
+  assert.deepEqual(rule('q /tmp 1777 root root 10d\nq /tmp 1777 root root 1d\nX /tmp/claude-1000'), [10, false], 'the second line for a path is none');
+});
+
+test('reads a line the way the system does', () => {
+  const system = 'q /tmp 1777 root root 10d\n';
   assert.deepEqual(rule(`${system}x "/tmp/claude\\x2d1000"`), [null, false]);
   assert.deepEqual(rule(`${system}e /tmp/claude-[[:digit:]]* - - - 1d`), [1, false]);
-  // Emptied from the inside at every start.
-  for (const odd of ['R! /tmp/claude-1000/*', 'R! /tmp/claude-*/*', 'R! "/tmp/claude\\x2d1000"', 'R! /tmp/{claude-1000,scratch}', 'D! /tmp/claude-1000']) assert.deepEqual(rule(system + odd), [10, true], odd);
-  for (const odd of ['R! /tmp/claude-1000/-home-anna', 'R! /tmp/{a,b}']) assert.deepEqual(rule(system + odd), [10, false], `${odd} doesn’t empty all of it`);
   assert.deepEqual(rule(`${system}x /tmp/*`, '/tmp/.work/claude-1000'), [10, false], 'a star is not for hidden folders');
-  assert.deepEqual(rule('x /%b\nq /tmp 1777 root root 10d'), [undefined, false]);
-  assert.deepEqual(rule('x /tmp/[\nq /tmp 1777 root root 10d'), [10, false], 'a pattern that is none is only a name');
+  for (const line of ['x /tmp/[', 'x /tmp/claude-[9-0]*', 'x /tmp/../tmp/claude-1000']) assert.deepEqual(rule(system + line), [10, false], line);
+  for (const line of ['x /tmp/claude-[!9-0]*', 'x /tmp/./claude-1000', 'x //tmp//claude-1000/', 'x /tmp/claude-1000 "" ""', 'x /tmp/claude-1000 :0700', 'x /tmp/claude-1000 - - - - keep it', 'd /tmp/claude-1000 0700 1000 1000', 'x+- /tmp/claude-1000']) assert.deepEqual(rule(system + line), [null, false], line);
+  // What it can’t read it skips, and says so in its log only.
+  for (const line of ['x /tmp/claude-* # Claude Code', 'x /tmp/claude-1000 #keep', 'x /tmp/claude-1000 - # keep', 'x /tmp/claude-1000 30d', 'e /tmp/claude-1000 - - 30d', 'xx /tmp/claude-1000', 'y /tmp/claude-1000', 'e /tmp/claude-1000 - - - "3 fortnights"', 'x']) assert.deepEqual(rule(system + line), [10, false], line);
+  // Only a blank or a tab divides words, whatever else looks like one.
+  for (const line of ['x\u00a0/tmp/claude-1000', 'x /tmp/claude-1000\u00a0', 'x\u3000/tmp/claude-1000', '\ufeffx /tmp/claude-1000', 'e /tmp/claude-1000 - - - 30d\u00a0']) assert.deepEqual(rule(system + line), [10, false], JSON.stringify(line));
+  assert.deepEqual(rule(`${system}x\t/tmp/claude-1000  -\t- - -\r`), [null, false]);
+  const began = performance.now();
+  assert.deepEqual(rule(`# saved by hand on 20241224153000123456-backup\n${system}`), [10, false]);
+  assert.ok(performance.now() - began < 1000, 'a long number is read at once, too');
+});
+
+test('says when everything goes at the start of the system', () => {
+  const system = 'q /tmp 1777 root root 10d\n';
+  for (const line of ['R! /tmp/claude-1000/*', 'R! /tmp/claude-*/*', 'R! "/tmp/claude\\x2d1000"', 'R! /tmp/{claude-1000,scratch}', 'D! /tmp/claude-1000', 'R! /tmp/./claude-1000', 'D! /tmp/../tmp/claude-1000', 'R! /tmp/claude-1000/-*', 'R! /tmp/claude-1000/[!.]*', 'R! /tmp/claude-*/*/*/scratchpad', 'R! /tmp/claude-*/*/*/scratchpad/*']) assert.deepEqual(rule(system + line), [10, true], line);
+  for (const line of ['R! /tmp/claude-1000/-home-anna', 'R! /tmp/{a,b}', 'D! /tmp/claude-1000/*', 'R! /tmp/claude-*/*/*/scratchpad/*.log', 'R! /tmp/claude-1000/*/*/*/*/*', 'R! /tmp/claude-1000 # all']) assert.deepEqual(rule(system + line), [10, false], `${line} doesn’t empty all of it`);
+  // A dash and nothing at all are the same, so both of these count.
+  for (const lines of ['q /tmp 1777 root root -\nD! /tmp 1777 root root', 'D! /tmp 1777 root root -\nq /tmp 1777 root root', 'x /tmp/claude-1000 - - - -\nR! /tmp/claude-1000', 'q /tmp 1777 root root ""\nD! /tmp 1777 root root -']) assert.deepEqual(rule(lines), [null, true], lines);
+});
+
+test('fills in what letters stand for in someone’s own rules', { skip: process.platform === 'win32' }, () => {
+  const mine = `/tmp/claude-${process.getuid!()}`;
+  for (const line of ['e /tmp/claude-%U - - - 2d', 'e %h/pads - - - 2d']) assert.deepEqual(rule(ownRules(line), line.includes('%h') ? path.join(os.homedir(), 'pads') : mine), [2, false], line);
+  assert.deepEqual(rule(ownRules('R! /tmp/claude-%U'), mine), [null, true]);
+  assert.equal(ownRules('x /tmp/100%%u/%b'), 'x /tmp/100%%u/%b', 'and leaves the rest as it is');
 });
 
 test('reads an age', () => {
   const days = (text: string): number | null | undefined => ((age) => age && age / DAY)(ageOf(text));
-  assert.deepEqual(['10d', '1w 2d', '1w2d', '~10d', '12h', '2 weeks', '1440min', '86400', '-', '', 'infinity', '0', 'mM:10d', 'ten days'].map(days), [10, 9, 9, 10, 0.5, 14, 1, 1, null, null, null, 0, undefined, undefined]);
+  assert.deepEqual(['10d', '1w 2d', '1w2d', '~10d', '12h', '2 weeks', '1440min', '86400', '1.5d', '.5d', '1M', '2 months', '1y', '-', '', 'infinity', '0', ' 1w  2 days '].map(days), [10, 9, 9, 10, 0.5, 14, 1, 1, 1.5, 0.5, 30.4375, 60.875, 365.25, null, null, null, 0, 9]);
+  assert.deepEqual(['ten days', '3 fortnights', '10D', '-1d', '1w,2d', '~', 'q:1d', '300.s', '1.5.5d', '10d\u00a0'].map(days), Array(10).fill(undefined), 'as the system does');
+  assert.deepEqual(['m:10d', 'mM:10d', '~a:1d', 'a:infinity'].map(days), [0, 0, 0, null], 'by some of its dates only, a file can go at any time');
 });
 
 test('asks this system', async () => {
@@ -276,13 +310,14 @@ test('a period counts wherever Claude Code was started, and one that is meant as
 
 test('says it in the words of a person', () => {
   const now = new Date(2026, 11, 24, 15).getTime();
-  assert.deepEqual([-1, 3, 12, 60, 14 * 24, 300 * 24].map((hours) => expires(now + hours * HOUR, now)), ['any time now', 'from today', 'from tomorrow', 'from 27 Dec', 'from 7 Jan', 'from 20 Oct 2027']);
+  assert.deepEqual([-1, 3, 12, 60, 14 * 24, 79 * 24, 300 * 24].map((hours) => expires(now + hours * HOUR, now)), ['any time now', 'from today', 'from tomorrow', 'from 27 Dec', 'from 7 Jan', 'from 13 Mar 2027', 'from 20 Oct 2027']);
   assert.deepEqual([null, now - DAY, now + 12 * HOUR, now + 40 * HOUR].map((goes) => isSoon(goes, now)), [false, true, true, false]);
   const usual: Temp = { root: '/tmp/claude-1000', unused: null, known: true, restart: false };
   const say = (temp: Partial<Temp>[], over: Partial<Expiry> = {}): string => rulesOf({ days: 30, by: null, paused: null, temp: temp.map((one) => ({ ...usual, ...one })), ...over }, (id) => id, (file) => file);
   assert.equal(say([{}]), 'Claude Code deletes a conversation and its files 30 days after it was last used.');
   assert.equal(say([{ unused: 10, restart: true }], { days: 1, by: 'tides' }), 'Restarting the computer deletes all scratchpads. The system deletes files that nothing has read or changed for 10 days. Claude Code deletes a conversation and its files 1 day after it was last used, because of the settings of tides.');
   assert.match(say([{ unused: 0.5 }]), /for 12 hours\. /);
+  assert.match(say([{ unused: 10.5 }]), /for 10 days\. /, 'not longer than it is');
   assert.match(say([{ unused: 0 }]), /^The system deletes the files in its temp folder every day\. /);
   assert.equal(say([{ known: false }], { days: null, paused: '~/x.json' }), 'The system can clear its temp folder, too, and doesn’t say when. Claude Code deletes nothing by itself at the moment, because it can’t make sense of ~/x.json.');
   // Two temp folders are only told apart where it makes a difference.

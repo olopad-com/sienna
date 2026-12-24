@@ -116,7 +116,7 @@ const api: Service = {
     return {
       // A project's own list of notes comes first; thirty of them in a row would hide everything else.
       notes: library.notes(projectId).toSorted((a, b) => (Number(b.type === 'index') - Number(a.type === 'index')) * (projectId === undefined ? -1 : 1) || b.modified - a.modified),
-      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, sorts: countSorts(files), projects: [...library.projects], filesBy,
+      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, bytes: files.reduce((sum, one) => sum + one.bytes, 0), sorts: countSorts(files), projects: [...library.projects], filesBy,
       goes: library.firstOf(few, goesOf), goWith: { talk: few.some((one) => going.has(one.sessionId)), alone: few.some((one) => one.area === 'results' && goesOf(one) !== null) }, temp: library.at.tempRoots.filter((root) => few.some((one) => isInside(one.path, root))),
     };
   },
