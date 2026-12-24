@@ -180,7 +180,7 @@ function openWindow(): void {
   const buttons = app.commandLine.getSwitchValue('ozone-platform') === 'headless' ? {} : { titleBarOverlay: { color: GROUND, symbolColor: '#A7AFB6', height: 56 } };
   window = new BrowserWindow({
     ...place, minWidth: 900, minHeight: 620, show: false, backgroundColor: GROUND, title: 'Sienna',
-    ...(process.platform === 'linux' && fs.existsSync(icon) ? { icon } : {}),
+    ...(process.platform === 'linux' ? { icon } : {}),
     titleBarStyle: 'hidden', ...(mac ? { trafficLightPosition: { x: 20, y: 20 } } : buttons),
     webPreferences: { preload: path.join(HERE, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, plugins: true, spellcheck: false },
   });

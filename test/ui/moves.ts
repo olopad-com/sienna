@@ -6,7 +6,7 @@ import { folderName } from '../../src/core/paths.ts';
 import type { Opened } from './open.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import { PDF } from './files.ts';
-import { button, files, focused, heading, headsWhile, nav, pads, row, search, show, slow, tile, until, wayTo, type Scenario } from './steps.ts';
+import { button, files, focused, heading, headsWhile, measured, nav, pads, row, search, show, slow, tile, until, wayTo, type Scenario } from './steps.ts';
 
 const results = (o: Opened) => o.page.getByLabel('Results');
 const talk = (o: Opened, name: string) => results(o).getByRole('button', { name: new RegExp(name) }).first();
@@ -176,6 +176,7 @@ export const moveScenarios: Scenario[] = [
     const heads = await headsWhile(o, async () => {
       await page.getByRole('link', { name: 'the last round' }).click();
       await heading(o, 'last round.md').waitFor();
+      await measured(o, 'last round.md');
       await row(o, 'a-script-with-a-name-that-is-long-enough-to-wrap.py').click();
       await heading(o, /^a-script/).waitFor();
       await o.page.locator('main header').getByText('1,200 lines').waitFor({ state: 'attached' });
@@ -218,12 +219,13 @@ export const moveScenarios: Scenario[] = [
         await results(o).locator(`[data-row$="${name}"]`).click();
         await heading(o, name).waitFor();
         await button(o, /its conversation/i).waitFor();
+        await measured(o, name);
       }
     });
     // Nor has the page of that conversation.
     await still(['Map the old moorings'], async () => {
       await button(o, /its conversation/i).click();
-      await o.page.locator('main .piece').first().waitFor();
+      await measured(o, 'Map the old moorings, its text');
     });
     // How often someone wrote is known before what they wrote, and that there are files before which.
     await slow(o, 500, 'asks');
@@ -234,8 +236,10 @@ export const moveScenarios: Scenario[] = [
     await still([DRIFT, `${DRIFT}, its text`, 'Count the boats', 'Count the boats, its text'], async () => {
       await talk(o, DRIFT).click();
       await o.page.locator('main').getByLabel('Files of this conversation').waitFor();
+      await measured(o, DRIFT, `${DRIFT}, its text`);
       await talk(o, 'Count the boats').click();
       await button(o, 'Your messages').waitFor();
+      await measured(o, 'Count the boats', 'Count the boats, its text');
     });
     // A log that is no longer written says when that was. There is one more line for it in windows a little wider than this.
     await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(0.92));

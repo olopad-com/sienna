@@ -99,6 +99,9 @@ export async function headsWhile(o: Opened, go: () => Promise<void>): Promise<Re
     return heads;
   }, timer);
 }
+/** Until all of these are measured at least once: on a slow computer a page is there before it is drawn. */
+export const measured = (o: Opened, ...names: string[]): Promise<void> =>
+  until(`${names.join(' and ')} measured`, () => o.page.evaluate((names) => names.every((name) => (globalThis as { heads?: Record<string, number[]> }).heads?.[name]), names));
 /** Presses at one spot, moves, and lets go at another, as a hand does. */
 export async function drag(o: Opened, [x, y]: [number, number], [toX, toY]: [number, number]): Promise<void> {
   await o.page.mouse.move(x, y);

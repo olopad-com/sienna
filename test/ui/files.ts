@@ -601,6 +601,42 @@ export const fileScenarios: Scenario[] = [
     await fsp.writeFile(path.join(pad, 'ink.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><circle cx="150" cy="100" r="60" fill="#14181c"/></svg>');
     await fsp.writeFile(path.join(pad, 'ink.md'), 'The pump, seen from above:\n\n![The pump](ink.svg)\n');
   } }],
+  ['the archives of Electron apps are files like any other, in a backup, too', async (o) => {
+    const pad = await pads(o, 'tide-clock');
+    // Electron itself takes both for folders, and stops at the second and the third.
+    const all: [string, string | Buffer][] = [['app.asar', archive('main.js', 'the pump')], ['broken.asar', 'no archive at all\n'], [path.join('taken-apart.asar', 'pump.png'), drift(60, 40)]];
+    await inTide(o);
+    await row(o, 'app.asar').click();
+    await heading(o, 'app.asar').waitFor();
+    for (const [i, [name, content]] of all.slice(0, 2).entries()) {
+      await row(o, name).click();
+      await heading(o, name).waitFor();
+      const copy = path.join(o.root, `copy-${i}`);
+      await o.answer(copy);
+      await button(o, 'Save a copy').first().click();
+      await until(`a copy of ${name}`, async () => (await fsp.readFile(copy).catch(() => Buffer.of())).equals(Buffer.from(content)));
+    }
+    await row(o, 'taken-apart.asar').click();
+    await row(o, 'pump.png').click();
+    await until('the picture', () => o.page.locator('main .picture img').evaluate((image: HTMLImageElement) => image.naturalWidth === 60));
+
+    const file = path.join(o.root, 'all.sienna');
+    await button(o, 'Back up everything').click();
+    await o.answer(file);
+    await button(o, 'Save backup').click();
+    await heading(o, 'Backup saved and checked').waitFor();
+    for (const place of [data(o, 'tide-clock'), path.dirname(path.dirname(pad))]) await fsp.rm(place, { recursive: true });
+    await button(o, 'Restore').click();
+    await button(o, 'Restore 9 projects').click();
+    await heading(o, 'tide-clock restored').waitFor();
+    for (const [name, content] of all) assert.ok((await fsp.readFile(path.join(pad, name))).equals(Buffer.from(content)), `${name} is back as it was`);
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    await fsp.mkdir(path.join(pad, 'taken-apart.asar'));
+    await fsp.writeFile(path.join(pad, 'app.asar'), archive('main.js', 'the pump'));
+    await fsp.writeFile(path.join(pad, 'broken.asar'), 'no archive at all\n');
+    await fsp.writeFile(path.join(pad, 'taken-apart.asar', 'pump.png'), drift(60, 40));
+  } }],
   ['a conversation with two scratchpads, its project folder kept elsewhere, and a login in it', async (o) => {
     await inTide(o);
     await row(o, 'frames').waitFor();
@@ -690,4 +726,13 @@ export const fileScenarios: Scenario[] = [
 async function talkOf(o: Opened): Promise<string> {
   const session = path.basename(path.dirname(await pads(o, 'tide-clock')));
   return path.join(data(o, 'tide-clock'), `${session}.jsonl`);
+}
+
+/** What Electron packs apps into, with one file in it: four numbers, a list of what is where, and the files one after the other. */
+function archive(name: string, content: string): Buffer {
+  const list = Buffer.from(JSON.stringify({ files: { [name]: { size: content.length, offset: '0' } } }));
+  const long = Math.ceil(list.length / 4) * 4;
+  const numbers = Buffer.alloc(16);
+  [4, long + 8, long + 4, list.length].forEach((one, i) => numbers.writeUInt32LE(one, i * 4));
+  return Buffer.concat([numbers, list, Buffer.alloc(long - list.length), Buffer.from(content)]);
 }
