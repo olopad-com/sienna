@@ -21,6 +21,8 @@ function on(t: TestContext, system: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value: system });
   t.after(() => Object.defineProperty(process, 'platform', { value: real }));
 }
+/** Where capitals make no difference. Windows stays what it is: its disk refuses what a Mac's allows. */
+const anyCapitals: NodeJS.Platform = process.platform === 'win32' ? 'win32' : 'darwin';
 const move = (from: string, to: string): CarryRequest => ({ projectId: folderName(from), to, mode: 'move', conversations: true, scratchpads: true, settings: true, updatePaths: true });
 const back = (file: string, projectId: string, folder: string, more: Partial<RestoreRequest> = {}): RestoreRequest => ({ file, targets: [{ projectId, folder, include: true }], personal: false, settings: false, mode: 'add', ...more });
 const everything = { scope: { kind: 'everything' as const }, conversations: true, scratchpads: true, dependencies: false, personal: false };
@@ -53,7 +55,7 @@ test('capitals make no other project on macOS and Windows', async (t) => {
   const { activityId } = await restore(b.library, b.journal, back(file, id, here, { mode: 'replace' }));
   await fsp.mkdir(path.join(b.configDir, 'sessions'), { recursive: true });
   await fsp.writeFile(path.join(b.configDir, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: crypto.randomUUID(), cwd: b.code('Harbour-Map') }));
-  on(t, 'darwin');
+  on(t, anyCapitals);
   await b.look();
   assert.equal(b.library.idOf(b.code('Harbour-Map')), id);
   assert.equal(b.library.project(id).running.length, 1);
@@ -70,7 +72,7 @@ test('capitals make no other project on macOS and Windows', async (t) => {
 
 test('capitals hide nothing that was built on a change later', async (t) => {
   const b = await bench(t);
-  on(t, 'darwin');
+  on(t, anyCapitals);
   // On this disk they may be two folders. What counts is that Sienna takes them for one.
   const [to, same] = [b.code('New-Place'), b.data(b.code('new-place'))];
   await fsp.mkdir(to);

@@ -247,7 +247,7 @@ const mendLookup = (unseen: Unseen): void => {
 /**
  * The editor guesses how high the lines are that it has not drawn yet, then draws, measures and starts over until what it drew fills the screen.
  * After seven rounds it gives up ("Viewport failed to stabilize"), with a blank, wrong numbers or another place than the one it was sent to.
- * With a log that came to pass all the time, and there is no official way to help it:
+ * With a log that came to pass all the time, and there is no official way to help it, so package.json asks for one exact version of the editor:
  * - It takes every line for half full. Here the guess is a row for each line, and as many more for each character as all of the text has.
  * - It gives lines that it has not drawn a height by their number and their characters, but looks up what stands at a height by characters alone. Where
  *   lines are longer or shorter than elsewhere, the two never meet.
