@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { footer, inTide, lines, over, REST, seen, stands } from './files.ts';
 import type { Opened } from './open.ts';
-import { button, pads, row, until, type Scenario } from './steps.ts';
+import { button, pads, row, twice, until, type Scenario } from './steps.ts';
 
 const record = (i: number): string => `${JSON.stringify({ id: i, name: `buoy ${i}`, nested: { depth: i, note: 'x'.repeat(160) } })}\n`;
 const records = (from: number, n: number): string => Array.from({ length: n }, (_, i) => record(from + i)).join('');
@@ -283,6 +283,21 @@ export const readerScenarios: Scenario[] = [
     const { first, last } = await seen(o, REST);
     assert.ok(lineOf(first) <= 100_000 && lineOf(last) >= 100_000, `the nearest one, not another further up: ${lineOf(first)} to ${lineOf(last)}`);
   }, { prepare: put({ 'long.log': lines(1, 280_000).replace('line 100000 drawn', 'line 100000 drawn needle') }) }],
+  ['a double click on the button that looks further finds the nearest one, however fast that is', async (o) => {
+    await inTide(o);
+    await row(o, 'long.log').click();
+    await until('its end', async () => (await seen(o)).last.includes('line 100000 '));
+    await o.page.keyboard.press('Control+f');
+    await o.page.keyboard.type('needle');
+    const further = button(o, 'Look in the rest');
+    await twice(o, further, async () => (await until('the word', async () => (await hit(o)) === 'needle'), await further.waitFor()));
+    await o.page.waitForTimeout(300);
+    assert.equal(await o.page.getByText('Looking through the rest').count(), 0);
+    const { first, last } = await seen(o, REST);
+    assert.ok(lineOf(first) <= 50_000 && lineOf(last) >= 50_000, `${lineOf(first)} to ${lineOf(last)}`);
+    await further.click(); // Pressed on purpose, it goes on.
+    await until('the next one', async () => lineOf((await seen(o)).first) < 1234);
+  }, { prepare: put({ 'long.log': lines(1, 100_000).replace('line 50000 drawn', 'line 50000 drawn needle') }) }],
   ['what is looked for in a log written anew this moment has its own line number', async (o) => {
     await inTide(o);
     await row(o, 'long.log').click();

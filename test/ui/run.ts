@@ -14,7 +14,7 @@ import { fileScenarios } from './files.ts';
 import { moveScenarios } from './moves.ts';
 import { readerScenarios } from './reader.ts';
 import { open, type Opened } from './open.ts';
-import { back, button, counted, data, files, heading, nav, pads, row, search, show, slow, there, until, type Scenario } from './steps.ts';
+import { back, button, counted, data, files, heading, nav, pads, row, search, show, slow, there, twice, until, type Scenario } from './steps.ts';
 
 const AT_ONCE = Math.max(4, Math.min(8, os.availableParallelism() / 2));
 const RUNNING = '33333333-2222-4333-8444-555555555555';
@@ -377,6 +377,11 @@ const scenarios: Scenario[] = [
     await o.page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     await button(o, 'Remove').and(o.page.locator(':focus')).waitFor();
+    await twice(o, button(o, 'Remove'), () => dialog.waitFor());
+    await o.page.waitForTimeout(200);
+    assert.ok(await dialog.isVisible(), 'the second press of a double click doesn’t close it either');
+    await o.page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
     const note = path.join(data(o, 'tide-clock'), 'memory', 'who-signs-off.md');
     await button(o, 'Remove').click();
     await button(o, 'Remove note').click();

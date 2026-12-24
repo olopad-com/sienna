@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import type { Locator } from 'playwright-core';
 import { folderName } from '../../src/core/paths.ts';
 import type { ServiceApi } from '../../src/shared/api.ts';
 import type { open, Opened } from './open.ts';
@@ -12,7 +13,7 @@ export const search = (o: Opened) => o.page.getByLabel('Search', { exact: true }
 export const nav = (o: Opened, name: RegExp) => o.page.getByLabel('What to show').getByRole('button', { name });
 export const button = (o: Opened, name: string | RegExp) => o.page.getByRole('button', { name, exact: typeof name === 'string' });
 export const heading = (o: Opened, name: string | RegExp) => o.page.locator('main').getByRole('heading', { name, level: 1 });
-export const data = (o: Opened, name: string): string => path.join(o.sample.configDir, 'projects', folderName(o.sample.code(name)));
+export const data = (o: Pick<Opened, 'sample'>, name: string): string => path.join(o.sample.configDir, 'projects', folderName(o.sample.code(name)));
 /** The scratchpad of a project's first conversation, under its long name or, as harbour-map has it, its short one. The temp folder's own name differs between systems. */
 export const pads = async (o: Pick<Opened, 'sample'>, name: string): Promise<string> => {
   const root = path.join(o.sample.temp, (await fsp.readdir(o.sample.temp))[0] ?? '');
@@ -42,6 +43,17 @@ export const counted = (o: Opened): Promise<(what: keyof ServiceApi) => Promise<
 }).then(() => (what) => o.app.evaluate((_, what) => (globalThis as { asked?: Record<string, number> }).asked?.[what] ?? 0, what));
 /** As when the person comes back to the window: Sienna looks at the disk. */
 export const back = (o: Opened): Promise<void> => o.page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+
+/** A double click, the way people do it: what the first press does is done before the second one comes. */
+export async function twice(o: Opened, on: Locator, done: () => Promise<unknown>): Promise<void> {
+  await on.waitFor();
+  await on.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await on.boundingBox())!;
+  await o.page.mouse.click(x + Math.min(width / 2, 200), y + height / 2);
+  await done();
+  await o.page.mouse.down({ clickCount: 2 });
+  await o.page.mouse.up({ clickCount: 2 });
+}
 
 /** What the element with the keyboard says. */
 export const focused = (o: Opened): Promise<string> => o.page.evaluate(() => document.activeElement?.textContent?.trim().replace(/\s+/g, ' ') ?? '');
