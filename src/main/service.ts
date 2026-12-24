@@ -7,23 +7,24 @@ import { carry, planCarry, removeItem } from '../core/carry.ts';
 import { walk, writeWhole } from '../core/files.ts';
 import { inWords } from '../core/in-words.ts';
 import { Journal, SINCE } from '../core/journal.ts';
-import { ClaudeLibrary, splitFrontmatter } from '../core/library.ts';
+import { ClaudeLibrary, splitFrontmatter, type Found } from '../core/library.ts';
 import { follow, readText } from '../core/read-text.ts';
+import { isInside } from '../core/paths.ts';
 import { Search } from '../core/search.ts';
 import { listChanges, recover, undoChange } from '../core/undo.ts';
 import { toMarkdown } from '../core/transcript.ts';
-import type { Progress, Recovered, ScratchFile } from '../core/types.ts';
+import type { Progress, Recovered } from '../core/types.ts';
 import type { Answer, Events, Left, Service } from '../shared/api.ts';
 import { countSorts } from '../shared/sorts.ts';
 
 const MOST_FILES = 3000;
 /** The list of everything shows no more of one kind. */
 const FEW = 20;
-const isPicture = (one: ScratchFile): boolean => one.look === 'image' && one.bytes > 0;
-const leftBehind = (files: ScratchFile[]): Record<string, Left> =>
+const isPicture = (one: Found): boolean => one.look === 'image' && one.bytes > 0;
+const leftBehind = (files: Found[], dated = library.dater()): Record<string, Left> =>
   Object.fromEntries([...Map.groupBy(files.filter((one) => one.sessionId), (one) => one.sessionId!)].map(([id, some]) => {
     const pictures = some.filter(isPicture);
-    return [id, { sorts: countSorts(some), pictures: pictures.slice(0, 4), images: pictures.length }];
+    return [id, { sorts: countSorts(some), pictures: pictures.slice(0, 4).map(dated), images: pictures.length }];
   }));
 const port = process.parentPort;
 const [, , dataFolder = '', version = ''] = process.argv;
@@ -102,16 +103,19 @@ const api: Service = {
       const read = prepare(whole);
       if (!whole) await read;
     }
-    const mine = async (id: string): Promise<ScratchFile[]> => [...library.filesNow(id), ...(await library.beside(id, id !== projectId))];
+    const mine = async (id: string): Promise<Found[]> => [...library.filesNow(id), ...(await library.beside(id, id !== projectId))];
     const filesBy: Record<string, number> = {};
     for (const { id, files } of library.projects) if (files !== null) filesBy[id] = (await mine(id)).length;
     const files = (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified);
     const counted = ids.every((id) => library.project(id).files !== null);
     const pictures = files.filter(isPicture);
+    // The few files that say when the first one goes, and where they are.
+    const few = projectId === undefined ? [] : [...library.firstToGo(projectId), ...(await library.beside(projectId))];
     return {
       // A project's own list of notes comes first; thirty of them in a row would hide everything else.
       notes: library.notes(projectId).toSorted((a, b) => (Number(b.type === 'index') - Number(a.type === 'index')) * (projectId === undefined ? -1 : 1) || b.modified - a.modified),
-      conversations: library.conversations(projectId), files: files.filter((one) => !one.bundle).slice(0, FEW), pictures: pictures.slice(0, MOST_FILES), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, sorts: countSorts(files), projects: [...library.projects], filesBy,
+      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, sorts: countSorts(files), projects: [...library.projects], filesBy,
+      goes: library.firstOf(few), temp: library.at.tempRoots.filter((root) => few.some((one) => isInside(one.path, root))),
     };
   },
   search(text, projectId) {
@@ -143,7 +147,7 @@ const api: Service = {
     }
     return mayRead(file) ? follow(file.path, known, only) : { state: 'new' };
   },
-  sessionFiles: (projectId, sessionId) => library.filesOf(projectId, sessionId),
+  sessionFiles: async (projectId, sessionId) => library.dated(await library.filesOf(projectId, sessionId)),
   suggest: (projectId) => library.suggest(projectId),
   planCarry: (request) => planCarry(library, request),
   carry: (request) => alone(() => changed(() => carry(library, journal, request, report))),

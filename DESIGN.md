@@ -194,7 +194,7 @@ Each kind has three values: the tone for its icon and its word, `deep` for the b
 
 ### States
 - **Live** (#4fe08c): happening now. A conversation that is open, a file being written, a log being followed.
-- **Warn** (#f2b95e): a project whose folder is gone, a change that was cut off half-way, a warning in a log.
+- **Warn** (#f2b95e): what can be deleted by itself today or tomorrow, a project whose folder is gone, a change that was cut off half-way, a warning in a log.
 - **Danger** (#ff5d6c): the button that deletes, and the icon of a failure. **Light Danger** (#ff7884) is that button under the pointer, **Soft Danger** (#ff9aa3) the words of a failure, **Deep Danger** (#3a1d23) the row it is in.
 
 ### Named Rules
@@ -282,7 +282,7 @@ Whatever is open begins with a band in the wash of its kind: icon, title, the ki
 36px rows in Soft Ink with an icon and the count on the right in Muted Ink. The current one is Raised with Ink in 600 and its icon in Sienna. A project's folder icon changes when the folder is missing or its memory is shared, and a green dot says it is open in Claude Code now.
 
 ### File browser
-Folders first, then files, with name, kind, size and date to sort by. Folders, gallery and latest are three ways to look at the same place. A file that is being written says so, and offers to follow it.
+Folders first, then files, with name, kind, size, date and the day it expires to sort by. By that day, what goes next is on top, folder or file, and the order stays while someone goes through it, although every look at a file moves its date. The day is always "from", never "on", and what sets it stands at the foot of the list. In a small window, the column the list is sorted by is the last to go. Folders, gallery and latest are three ways to look at the same place. A file that is being written says so, and offers to follow it.
 
 ### Conversations
 Your messages lie on the wash of *About you* and carry the only coloured name; Claude's text has the page to itself. What Claude did is folded into one row in a well: how many steps, the icons of what they touched, and in Soft Danger the first line of what failed. A day, a summary and a place where you stopped Claude are single quiet lines between the messages. All your messages stand in a panel at the right, which says which one you are reading.
@@ -297,7 +297,7 @@ Text lies in a well with line numbers. In a log only what matters is coloured: e
 The old path above the new one, 21px, in Muted Ink except for the part that differs: amber when the old folder is gone, Ink when it is not, Light Sienna for the new one. What travels stands between them in counts ("7 notes", "3 conversations") and, once done, moves down under the new path in 650ms.
 
 ### Dialogs and toasts
-Dialogs only ask: before something is deleted, and before the window closes while files are being changed. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Toasts leave by themselves unless they report a failure, tell of something that ended while no window was open, or are being read. A change shows how far it is on its own page, and in the corner while any other page is open.
+Dialogs only ask: before something is deleted, and before the window closes while files are being changed. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Everywhere, the second press of a double click counts only for what the first one was on: a folder that opens at the first never opens a file in it at the second. Toasts leave by themselves unless they report a failure, tell of something that ended while no window was open, or are being read. A change shows how far it is on its own page, and in the corner while any other page is open.
 
 ### Motion
 Colour changes take 160ms, things that arrive 280 to 650ms, all with one fast-out curve. With reduced motion everything is immediate.

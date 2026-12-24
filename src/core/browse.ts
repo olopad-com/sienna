@@ -5,11 +5,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDependencyFolder, lookOf } from './files.ts';
+import { isDependencyFolder, lastUsed, lookOf } from './files.ts';
 import { imageSize, type Size } from './image-size.ts';
 import { isSecret } from '../shared/secrets.ts';
 import { countSorts, sortOf, weigh, type Weight } from '../shared/sorts.ts';
-import type { ClaudeLibrary } from './library.ts';
+import type { ClaudeLibrary, Found } from './library.ts';
 import { allowed, isInside } from './paths.ts';
 import type { Area, Below, FileFilter, FileRef, Folder, FolderRow, Place, ScratchFile } from './types.ts';
 
@@ -31,9 +31,10 @@ export class Browser {
     const { projectId, sessionId } = place;
     const trail = this.#trail(place);
     if (projectId === null) return { place: TOP, trail, path: null, files: [], ...(await this.#projects()) };
-    const files = [...this.#library.filesNow(projectId), ...(await this.#library.beside(projectId))];
+    const more = await this.#library.beside(projectId);
+    const files = [...this.#library.filesNow(projectId), ...more];
     const counted = this.#library.project(projectId).files !== null;
-    if (sessionId === null) return { place, trail, path: null, folders: this.#sessions(projectId, files), files: [], counted };
+    if (sessionId === null) return { place, trail, path: null, folders: this.#sessions(projectId, files, [...this.#library.firstToGo(projectId), ...more]), files: [], counted };
     const inside = files.filter((one) => one.sessionId === sessionId);
     const listed = this.#list(place, inside, counted);
     const beside = place.area === 'scratchpad' && !place.folder ? (['output', 'results'] as const).flatMap((area) => this.#area({ projectId, sessionId, area, folder: '' }, area, inside)) : [];
@@ -45,15 +46,15 @@ export class Browser {
     const { files, counted } = await this.#under(place);
     if (what === 'media') {
       const found = files.filter((one) => MEDIA.has(one.look) && one.bytes > 0);
-      return { files: await this.#measure(found.slice(0, MOST)), total: found.length, sorts: countSorts(found), titles: this.#titles(found), counted };
+      return { files: this.#library.dated(await this.#measure(found.slice(0, MOST))), total: found.length, sorts: countSorts(found), titles: this.#titles(found), counted };
     }
     const words = contains.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const named = files.filter((one) => !one.bundle && (!words.length || ((name) => words.every((word) => name.includes(word)))(`${one.file} ${one.title ?? ''}`.toLowerCase())));
     const found = only ? named.filter((one) => sortOf(one) === only) : named;
-    return { files: found.slice(0, MOST), total: found.length, sorts: countSorts(named), titles: this.#titles(found), counted };
+    return { files: this.#library.dated(found.slice(0, MOST)), total: found.length, sorts: countSorts(named), titles: this.#titles(found), counted };
   }
 
-  #titles(files: ScratchFile[]): Below['titles'] {
+  #titles(files: Found[]): Below['titles'] {
     const titles: Below['titles'] = {};
     for (const [sessionId, { projectId }] of new Map(files.map((one) => [one.sessionId, one]))) {
       const title = this.#library.titleNow(projectId, sessionId);
@@ -67,9 +68,9 @@ export class Browser {
     return weigh((await this.#under(place)).files);
   }
 
-  async #under(place: Place): Promise<{ files: ScratchFile[]; counted: boolean }> {
+  async #under(place: Place): Promise<{ files: Found[]; counted: boolean }> {
     const projects = place.projectId === null ? this.#library.projects.map((one) => one.id) : [place.projectId];
-    const files: ScratchFile[] = [];
+    const files: Found[] = [];
     for (const id of projects) for (const one of [...this.#library.filesNow(id), ...(await this.#library.beside(id, place.projectId === null))]) if (isBelow(one, place)) files.push(one);
     return { files: files.sort((a, b) => b.modified - a.modified), counted: projects.every((id) => this.#library.project(id).files !== null) };
   }
@@ -86,13 +87,13 @@ export class Browser {
     for (const { full, real } of meant.length ? meant : all) {
       const found = real && this.#read(ref, real);
       if (!found) continue;
-      return (found.bundle && this.#library.filesNow(ref.projectId).find((one) => one.bundle && one.path === full)) || found;
+      return this.#library.dated([(found.bundle && this.#library.filesNow(ref.projectId).find((one) => one.bundle && one.path === full)) || found])[0]!;
     }
     throw new Error('That file is no longer there.');
   }
 
-  async #measure(files: ScratchFile[]): Promise<ScratchFile[]> {
-    const sized: ScratchFile[] = [];
+  async #measure(files: Found[]): Promise<Found[]> {
+    const sized: Found[] = [];
     let rested = Date.now();
     for (const one of files) {
       if (one.look !== 'image') {
@@ -128,37 +129,42 @@ export class Browser {
 
   async #projects(): Promise<Pick<Folder, 'folders' | 'counted'>> {
     const folders: FolderRow[] = [];
+    const goesOf = this.#library.goesOf();
     let counted = true;
     for (const { id, name, files: known, running } of this.#library.projects) {
       if (known === null) counted = false;
-      const files = [...this.#library.filesNow(id), ...(await this.#library.beside(id, true))];
-      if (files.length) folders.push({ type: 'project', name, place: { ...TOP, projectId: id }, running: running.length > 0, ...sum(files) });
+      const more = await this.#library.beside(id, true);
+      const files = [...this.#library.filesNow(id), ...more];
+      if (files.length) folders.push({ type: 'project', name, place: { ...TOP, projectId: id }, running: running.length > 0, ...this.#sum(files, goesOf, [...this.#library.firstToGo(id), ...more]) });
     }
     return { folders: folders.sort((a, b) => b.modified - a.modified), counted };
   }
 
-  #sessions(projectId: string, files: ScratchFile[]): FolderRow[] {
+  #sessions(projectId: string, files: Found[], few: Found[]): FolderRow[] {
     const running = new Set(this.#library.project(projectId).running.map((one) => one.sessionId));
+    const goesOf = this.#library.goesOf();
+    const fewOf = Map.groupBy(few, (one) => one.sessionId);
     return [...Map.groupBy(files, (one) => one.sessionId)]
       .map(([sessionId, mine]): FolderRow => ({
-        type: 'session', name: this.#library.sessionTitle(projectId, sessionId), place: { ...TOP, projectId, sessionId }, running: running.has(sessionId), ...sum(mine),
+        type: 'session', name: this.#library.sessionTitle(projectId, sessionId), place: { ...TOP, projectId, sessionId }, running: running.has(sessionId), ...this.#sum(mine, goesOf, fewOf.get(sessionId)),
       }))
       .sort((a, b) => b.modified - a.modified);
   }
 
-  #area(place: Place, area: Exclude<Area, 'scratchpad'>, files: ScratchFile[]): FolderRow[] {
+  #area(place: Place, area: Exclude<Area, 'scratchpad'>, files: Found[]): FolderRow[] {
     const mine = files.filter((one) => one.area === area);
-    return mine.length ? [{ type: area, name: AREA_NAMES[area], place, running: false, ...sum(mine) }] : [];
+    return mine.length ? [{ type: area, name: AREA_NAMES[area], place, running: false, ...this.#sum(mine) }] : [];
   }
 
   /** What is in one folder right now. */
-  #list(place: Place, known: ScratchFile[], counted: boolean): Pick<Folder, 'path' | 'folders' | 'files'> {
+  #list(place: Place, known: Found[], counted: boolean): Pick<Folder, 'path' | 'folders' | 'files'> {
     const { projectId, sessionId, area, folder } = place;
     if (projectId === null || sessionId === null) throw new Error('Unknown folder.');
     const prefix = folder ? `${folder}/` : '';
     const inside = Map.groupBy(known.filter((one) => one.area === area && one.file.startsWith(prefix)), (one) => one.file.slice(prefix.length).split('/')[0] ?? '');
     const folders: FolderRow[] = [];
-    const files: ScratchFile[] = [];
+    const goesOf = this.#library.goesOf();
+    const files: Found[] = [];
     let real: string | null = null;
     for (const base of this.#library.places(projectId, sessionId, area)) {
       const at = path.join(base, folder);
@@ -176,22 +182,37 @@ export class Browser {
           const mine = inside.get(name) ?? [];
           const packages = mine.some((one) => one.bundle && one.file === ref.file) || isDependencyFolder(name, names);
           // Not counted: inside a folder of packages, or newer than the last count.
-          const total = mine.length ? sum(mine) : null;
+          const total = mine.length ? this.#sum(mine, goesOf) : null;
           const modified = total?.modified || (fs.statSync(path.join(here, name), { throwIfNoEntry: false })?.mtimeMs ?? 0);
           const empty = !total && counted && !packages && read(path.join(here, name))?.length === 0;
-          folders.push({ type: packages ? 'packages' : 'folder', name, place: { projectId, sessionId, area, folder: ref.file }, running: false, pictures: [], files: empty ? 0 : null, bytes: empty ? 0 : null, ...total, modified });
+          folders.push({ type: packages ? 'packages' : 'folder', name, place: { projectId, sessionId, area, folder: ref.file }, running: false, pictures: [], goes: null, files: empty ? 0 : null, bytes: empty ? 0 : null, ...total, modified });
         } else if (found) files.push(found);
       }
     }
     if (real === null && folder) throw new Error('That folder is no longer there.');
-    return { path: real, folders, files };
+    return { path: real, folders, files: this.#library.dated(files) };
   }
 
-  #read(ref: FileRef, full: string): ScratchFile | null;
-  #read(ref: FileRef, full: string, orFolder: true): ScratchFile | 'folder' | null;
-  #read(ref: FileRef, full: string, orFolder = false): ScratchFile | 'folder' | null {
+  /** `few`: those of them that say when the first one goes, where that is known. */
+  #sum(files: Found[], goesOf = this.#library.goesOf(), few = files): Pick<FolderRow, 'files' | 'bytes' | 'modified' | 'goes' | 'pictures'> {
+    let [bytes, modified, count] = [0, 0, 0];
+    const pictures: Found[] = [];
+    for (const one of files) {
+      bytes += one.bytes;
+      count += one.bundle?.files ?? 1;
+      if (one.modified > modified) modified = one.modified;
+      if (one.look === 'image' && one.bytes > 0) pictures.push(one);
+    }
+    const newest = pictures.sort((a, b) => b.modified - a.modified).slice(0, PICTURES);
+    return { files: count, bytes, modified, goes: this.#library.firstOf(few, goesOf), pictures: newest.map((one) => ({ path: one.path, modified: one.modified })) };
+  }
+
+  #read(ref: FileRef, full: string): Found | null;
+  #read(ref: FileRef, full: string, orFolder: true): Found | 'folder' | null;
+  #read(ref: FileRef, full: string, orFolder = false): Found | 'folder' | null {
     try {
       let stat = fs.lstatSync(full);
+      const used = lastUsed(stat); // Of a link itself: what is behind it is not in the temp folder.
       let link: string | null = null;
       if (stat.isSymbolicLink()) {
         // Links between Claude Code's own folders are followed, as for the work of an agent. Any other is only shown.
@@ -199,15 +220,15 @@ export class Browser {
         if (real) stat = fs.statSync(real);
         else link = fs.readlinkSync(full);
       }
-      if (stat.isDirectory()) return orFolder ? 'folder' : { ...this.#about(ref, full), bytes: 0, modified: stat.mtimeMs, look: 'binary', bundle: { files: 0 }, link };
+      if (stat.isDirectory()) return orFolder ? 'folder' : { ...this.#about(ref, full), bytes: 0, modified: stat.mtimeMs, used, look: 'binary', bundle: { files: 0 }, link };
       if (link === null && !stat.isFile()) return null; // A socket, a pipe or a device.
-      return { ...this.#about(ref, full), bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, look: link === null ? lookOf(ref.file) : 'binary', bundle: null, link };
+      return { ...this.#about(ref, full), bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, used, look: link === null ? lookOf(ref.file) : 'binary', bundle: null, link };
     } catch {
       return null; // Deleted while we were looking: Claude Code may be running.
     }
   }
 
-  #about({ projectId, sessionId, area, file }: FileRef, full: string): Pick<ScratchFile, 'kind' | 'projectId' | 'sessionId' | 'area' | 'file' | 'path' | 'title'> {
+  #about({ projectId, sessionId, area, file }: FileRef, full: string): Pick<Found, 'kind' | 'projectId' | 'sessionId' | 'area' | 'file' | 'path' | 'title'> {
     return { kind: 'file', projectId, sessionId, area, file, path: full, title: this.#library.titleOf(projectId, sessionId, area, file) };
   }
 }
@@ -223,20 +244,5 @@ function read(folder: string): fs.Dirent[] | null {
   }
 }
 
-const isBelow = (file: ScratchFile, { sessionId, area, folder }: Place): boolean =>
+const isBelow = (file: Found, { sessionId, area, folder }: Place): boolean =>
   (sessionId === null || file.sessionId === sessionId) && ((area === 'scratchpad' && !folder) || (file.area === area && (!folder || file.file.startsWith(`${folder}/`))));
-
-function sum(files: ScratchFile[]): Pick<FolderRow, 'files' | 'bytes' | 'modified' | 'pictures'> {
-  let bytes = 0;
-  let modified = 0;
-  let count = 0;
-  const pictures: ScratchFile[] = [];
-  for (const one of files) {
-    bytes += one.bytes;
-    count += one.bundle?.files ?? 1;
-    if (one.modified > modified) modified = one.modified;
-    if (one.look === 'image' && one.bytes > 0) pictures.push(one);
-  }
-  const newest = pictures.sort((a, b) => b.modified - a.modified).slice(0, PICTURES);
-  return { files: count, bytes, modified, pictures: newest.map((one) => ({ path: one.path, modified: one.modified })) };
-}

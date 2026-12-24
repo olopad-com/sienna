@@ -69,13 +69,13 @@ export const UNPLAYED = 'It may be damaged, not all there yet, or of a kind that
 export const [SOUND_ONLY, NO_PICTURE] = ['Only its sound can be played here', 'It has no picture, or one of a kind that needs another program.'];
 
 const sameFile = (a: ScratchFile, b: ScratchFile): boolean =>
-  a.path === b.path && a.modified === b.modified && a.bytes === b.bytes && a.title === b.title && a.link === b.link && a.size?.width === b.size?.width && a.size?.height === b.size?.height;
+  a.path === b.path && a.modified === b.modified && a.bytes === b.bytes && a.title === b.title && a.link === b.link && a.goes === b.goes && a.size?.width === b.size?.width && a.size?.height === b.size?.height;
 export const sameFiles = (a: ScratchFile[], b: ScratchFile[]): boolean => a.length === b.length && a.every((one, i) => sameFile(one, b[i]!));
 export const sameTitles = (a: Record<string, string>, b: Record<string, string>): boolean => JSON.stringify(a) === JSON.stringify(b);
 export const sameFolder = (a: Folder, b: Folder): boolean =>
   a.counted === b.counted && a.path === b.path && sameFiles(a.files, b.files) && JSON.stringify([a.trail, a.folders]) === JSON.stringify([b.trail, b.folders]);
 
-export type Column = 'name' | 'kind' | 'size' | 'changed';
+export type Column = 'name' | 'kind' | 'size' | 'changed' | 'expires';
 export interface Sorting {
   by: Column;
   down: boolean;
@@ -87,12 +87,14 @@ interface Sortable {
   word: string;
   bytes: number | null;
   modified: number;
+  /** When it goes, or went when the list was put in this order. */
+  due: number | null;
 }
 const NAMES = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
-/** Folders stay first. Whatever is equal goes by name. */
+/** Folders stay first, but not where the question is what goes next. What has no date to go by comes last there. Whatever is equal goes by name. */
 export function sorted<T extends Sortable>(rows: T[], { by, down }: Sorting): T[] {
   const way = down ? -1 : 1;
-  const compare = { name: () => 0, kind: (a: T, b: T) => NAMES.compare(a.word, b.word), size: (a: T, b: T) => (a.bytes ?? -1) - (b.bytes ?? -1), changed: (a: T, b: T) => a.modified - b.modified }[by];
-  return rows.toSorted((a, b) => a.rank - b.rank || compare(a, b) * way || NAMES.compare(a.name, b.name) * (by === 'name' ? way : 1));
+  const compare = { name: () => 0, kind: (a: T, b: T) => NAMES.compare(a.word, b.word), size: (a: T, b: T) => (a.bytes ?? -1) - (b.bytes ?? -1), changed: (a: T, b: T) => a.modified - b.modified, expires: (a: T, b: T) => (a.due === null || b.due === null ? (Number(a.due === null) - Number(b.due === null)) * way : a.due - b.due) }[by];
+  return rows.toSorted((a, b) => (by === 'expires' ? 0 : a.rank - b.rank) || compare(a, b) * way || a.rank - b.rank || NAMES.compare(a.name, b.name) * (by === 'name' ? way : 1));
 }

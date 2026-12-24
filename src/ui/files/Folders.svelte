@@ -7,7 +7,7 @@
   import { fileKind, folderKind, type Kind } from '../kinds.ts';
   import { store, viewOf } from '../store.svelte.ts';
   import { factsOf, thumb } from '../thumbs.ts';
-  import { baseName, fullDate, when } from '../words.ts';
+  import { baseName, expires, fullDate, isSoon, when } from '../words.ts';
   import { Long, spotOf, type LongRow } from './long.svelte.ts';
   import Name from './Name.svelte';
   import { beingWritten, exactly, keyOf, lasting, pixels, sorted, type Column } from './names.ts';
@@ -28,11 +28,13 @@
     word: string;
     bytes: number | null;
     modified: number;
+    goes: number | null;
+    due: number | null;
     inner?: FolderRow;
     file?: ScratchFile;
     live: '' | 'Being written' | 'Open now';
   }
-  const COLUMNS: { by: Column; word: string }[] = [{ by: 'name', word: 'Name' }, { by: 'kind', word: 'Kind' }, { by: 'size', word: 'Size' }, { by: 'changed', word: 'Changed' }];
+  const COLUMNS: { by: Column; word: string }[] = [{ by: 'name', word: 'Name' }, { by: 'kind', word: 'Kind' }, { by: 'size', word: 'Size' }, { by: 'changed', word: 'Changed' }, { by: 'expires', word: 'Expires' }];
   const RANKS: Partial<Record<FolderRow['type'], number>> = { output: 0, results: 1 };
 
   let now = $state(Date.now());
@@ -44,24 +46,34 @@
   /** Projects and conversations, above the folders themselves. */
   const upper = $derived(folder.place.sessionId === null);
   const sorting = $derived(session.sorting[upper ? 'upper' : 'inside']);
+  // Looking at a file moves its date, also when it is Sienna who draws a small picture of it. The order stays, for whoever goes through it from the top.
+  const firstDates = new Map<string, number>();
+  let datesFor = '';
+  function dueOf(key: string, goes: number | null): number | null {
+    const list = `${keyOf(folder.place)} ${sorting.by} ${sorting.down}`;
+    if (datesFor !== list) firstDates.clear();
+    datesFor = list;
+    if (goes !== null && !firstDates.has(key)) firstDates.set(key, goes);
+    return firstDates.get(key) ?? null;
+  }
   const rows = $derived.by(() => {
-    const list: Omit<Row, 'height'>[] = [
+    const list: Omit<Row, 'height' | 'due'>[] = [
       ...folder.folders.map((inner) => {
         const kind = folderKind(inner.type);
-        const { bytes, modified } = inner;
+        const { bytes, modified, goes } = inner;
         const name = inner.type === 'project' ? store.name(inner.place.projectId ?? '') : inner.name;
         const key = keyOf(inner.place);
-        return { key, stops: [key], text: name, rank: RANKS[inner.type] ?? 2, name, about: '', kind, word: kind.word, bytes, modified, inner, live: inner.running ? ('Open now' as const) : ('' as const) };
+        return { key, stops: [key], text: name, rank: RANKS[inner.type] ?? 2, name, about: '', kind, word: kind.word, bytes, modified, goes, inner, live: inner.running ? ('Open now' as const) : ('' as const) };
       }),
       ...folder.files.map((file) => {
         const kind = fileKind(file);
         const real = baseName(file.file);
-        const { path: key, bytes, modified } = file;
+        const { path: key, bytes, modified, goes } = file;
         const about = file.link !== null ? `leads to ${store.tidy(file.link)}` : file.title ? real : '';
-        return { key, stops: [key], text: file.title ?? real, rank: 3, name: file.title ?? real, about, kind, word: kind.word, bytes: file.link === null ? bytes : null, modified, file, live: beingWritten(file, now) ? ('Being written' as const) : ('' as const) };
+        return { key, stops: [key], text: file.title ?? real, rank: 3, name: file.title ?? real, about, kind, word: kind.word, bytes: file.link === null ? bytes : null, modified, goes, file, live: beingWritten(file, now) ? ('Being written' as const) : ('' as const) };
       }),
     ];
-    return sorted(list, sorting).map((one): Row => ({ ...one, height: beside ? (one.live || one.file?.link != null ? 56 : 40) : upper ? 54 : 44 }));
+    return sorted(list.map((one) => ({ ...one, due: dueOf(one.key, one.goes) })), sorting).map((one): Row => ({ ...one, height: beside ? (one.live || one.file?.link != null ? 56 : 40) : upper ? 54 : 44 }));
   });
   const open = $derived(rows.find((one) => one.file && store.isOpen(one.file))?.key);
   const long = new Long<Row>(() => ({ rows, spot: spotOf(`folders ${keyOf(folder.place)}`), first: open }));
@@ -106,13 +118,14 @@
     if (!facts || facts === 'broken') return '';
     return [facts.seconds ? lasting(facts.seconds) : '', file.file.endsWith('.svg') ? '' : pixels(facts)].filter(Boolean).join(', ');
   }
+  const until = ({ goes, inner }: Row): string => (goes === null ? (inner && !inner.files ? '' : 'Nothing says when it goes') : `${inner ? 'The first file in it can go' : 'It can go'} from ${fullDate(goes)} on`);
   const hear = (file: ScratchFile | undefined) => (): void => {
     if (file?.look === 'audio') listen(file);
   };
 </script>
 
 <!-- A table, of which only the rows near the window are there. -->
-<div class={['table', { beside, upper }]} role="table" aria-label="What is in {folder.trail.at(-1)?.name ?? 'here'}" aria-rowcount={rows.length + 1}>
+<div class={['table', { beside, upper, expiring: sorting.by === 'expires', kinds: sorting.by === 'kind' }]} role="table" aria-label="What is in {folder.trail.at(-1)?.name ?? 'here'}" aria-rowcount={rows.length + 1}>
   {#if !beside}
     <div class="heads" role="row">
       {#each COLUMNS as { by, word } (by)}
@@ -143,6 +156,7 @@
               {#if row.live}<span class="live"><span class="dot beats"></span>{row.live}</span>{#if row.file}<button class="button follow" tabindex="-1" onclick={() => choose(row)}><ArrowDownToLine size={16} />Follow</button>{/if}
               {:else}<span class="long">{exactly(row.modified)}</span><span class="short">{when(row.modified)}</span>{/if}
             </div>
+            <div class={['expires', { soon: isSoon(row.goes, now) }]} role="cell" title={until(row)}>{#if row.goes !== null}{expires(row.goes, now)}{:else if row.inner && !folder.counted}<span class="wait"></span>{/if}</div>
           {/if}
         </div>
       {/each}
@@ -152,7 +166,7 @@
 {#if !beside}<Weight {folder} />{/if}
 
 <style>
-  .table { --cols: minmax(0, 1fr) minmax(0, 270px) 92px 232px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .table { --cols: minmax(0, 1fr) minmax(0, 230px) 92px 218px 140px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .heads, .row { display: grid; grid-template-columns: var(--cols); align-items: center; }
   .heads { flex: none; height: 40px; padding: 0 16px; font-size: 14px; color: var(--muted); }
   .heads > span { padding: 0 12px; }
@@ -192,7 +206,10 @@
   .k-asleep .kind .tone { font-weight: 500; }
   .detail { flex: 0 100 auto; font-size: 14px; color: var(--muted); }
   .size { text-align: right; white-space: nowrap; }
-  .size .wait { display: inline-block; width: 52px; height: 12px; border-radius: 4px; }
+  .expires { white-space: nowrap; font-size: 14px; }
+  .expires::first-letter { text-transform: uppercase; }
+  .soon { color: var(--warn); font-weight: 600; }
+  .wait { display: inline-block; width: 52px; height: 12px; border-radius: 4px; }
   .changed { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 14px; }
   .changed .live { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .follow { position: relative; min-height: 32px; margin-left: auto; padding: 0 12px 0 10px; font-size: 14px; }
@@ -211,20 +228,30 @@
   .beside .size { padding-left: 0; font-size: 14px; color: var(--muted); }
   .beside .chosen .size { color: var(--chosen-soft); }
 
-  @container (min-width: 1400px) { .table:not(.beside) { --cols: minmax(0, 1.5fr) minmax(0, 1fr) 120px 280px; } }
-  @container (max-width: 1000px) { .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 190px) 96px 218px; } }
-  @container (max-width: 860px) {
-    .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 132px; }
+  @container (min-width: 1400px) { .table:not(.beside) { --cols: minmax(0, 1.5fr) minmax(0, 1fr) 120px 280px 170px; } }
+  @container (max-width: 1060px) {
+    .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 132px 136px; }
     .long, .follow { display: none; }
     .kind .tone { white-space: normal; line-height: 1.25; }
     .short { display: inline; }
     .heads, .table:not(.beside) .scroll { padding-left: 8px; }
     .table:not(.beside) .row:not(.off) .about { display: none; }
     .table:not(.beside) .off .title { display: grid; gap: 0; line-height: 19px; }
-    .upper:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 184px) 90px 124px; }
   }
-  @container (max-width: 620px) { .table:not(.beside) { --cols: minmax(0, 1fr) 98px 124px; } .kind, .glimpse { display: none; } }
-  @container (max-width: 430px) { .table:not(.beside) { --cols: minmax(0, 1fr) 124px; } .table:not(.beside) .size { display: none; } }
-  @container (max-width: 330px) { .table:not(.beside) { --cols: minmax(0, 1fr); } .changed { display: none; } }
+  /* What the list is sorted by stays in sight. */
+  @container (max-width: 812px) {
+    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 124px 136px; }
+    .kinds:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 124px; }
+    .table:not(.beside, .kinds) .kind, .kinds .expires { display: none; }
+  }
+  @container (max-width: 620px) {
+    .table:not(.beside) { --cols: minmax(0, 1fr) 98px 136px; }
+    .table:not(.beside) .kind, .glimpse, .expiring .changed, .table:not(.expiring) .expires { display: none; }
+    /* That it is being written says as much: its date has just moved. */
+    .expiring .row:has(.live) .expires { display: none; }
+    .expiring .row:has(.live) .changed { display: flex; }
+  }
+  @container (max-width: 430px) { .table:not(.beside) { --cols: minmax(0, 1fr) 136px; } .table:not(.beside) .size { display: none; } }
+  @container (max-width: 330px) { .table:not(.beside) { --cols: minmax(0, 1fr); } .changed, .table .expires { display: none; } }
   @container (max-width: 260px) { .beside .size { display: none; } .beside { --cols: minmax(0, 1fr); } }
 </style>

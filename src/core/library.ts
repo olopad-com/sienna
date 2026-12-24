@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { folderOf, readConfig } from './config-file.ts';
+import { clearing, DAY, keeping, type Clearing, type Keeping } from './expiry.ts';
 import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.ts';
 import { pickFolder, suggestFolders } from './find-folder.ts';
 import { allowed, anyCase, findLocations, folderName, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
 import { asksIn, emptyIndex, MARK, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
-import type { Area, Ask, Conversation, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
+import type { Area, Ask, Conversation, Expiry, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
 
 interface StoredTranscript {
   projectId: string;
@@ -25,17 +26,21 @@ interface StoredTranscript {
   read: Promise<TranscriptIndex> | null;
 }
 
+/** A file as it was found. When it goes also depends on its conversation, so that is worked out when someone asks. */
+export type Found = Omit<ScratchFile, 'goes'> & { used: number };
+
 interface Measured {
   /** When to look at the disk again. */
   until: number;
-  files: ScratchFile[];
+  files: Found[];
 }
 
-const TMPFS = 0x01021994;
 const MEASURE_AGAIN_AFTER = 20_000;
 const LOOK_BESIDE_AFTER = 2000;
 /** So much longer still where many projects are looked at together and nothing is running in this one. */
 const QUIET_FOR = 13_000;
+const ASK_SYSTEM_AGAIN_AFTER = 600_000;
+const HOUR = 3_600_000;
 
 export class ClaudeLibrary {
   readonly at: Locations;
@@ -46,17 +51,24 @@ export class ClaudeLibrary {
   #scratch = new Map<string, Measured>();
   /** The same of one session, for the page it is open on. */
   #own = new Map<string, Measured>();
-  #counting = new Map<string, Promise<ScratchFile[]>>();
+  #counting = new Map<string, Promise<Found[]>>();
   #beside = new Map<string, Measured>();
+  #firsts = new WeakMap<Found[], Found[]>();
   #suggested = new Map<string, { until: number; list: FolderSuggestion[] }>();
   #scanning: Promise<unknown> = Promise.resolve();
   /** Goes up with every change of Sienna's own: what was being counted meanwhile is not kept. */
   #changes = 0;
   #written = new Map<string, string>();
   #times = 0;
+  #keeping: Keeping = { days: null, desktop: null, by: null, paused: null };
+  /** By temp folder. */
+  #clearing = new Map<string, Clearing>();
+  #askSystemAt = 0;
+  readonly #clearingOf: (root: string) => Promise<Clearing>;
 
-  constructor(locations: Locations = findLocations()) {
+  constructor(locations: Locations = findLocations(), clearingOf = clearing) {
     this.at = locations;
+    this.#clearingOf = clearingOf;
   }
 
   get projects(): readonly Project[] {
@@ -125,16 +137,86 @@ export class ClaudeLibrary {
     this.#projects = projects.sort((a, b) => b.lastUsed - a.lastUsed || a.name.localeCompare(b.name));
 
     const tempRoot = this.at.tempRoots[0] ?? '';
-    const inMemory = process.platform === 'linux' && (await fsp.statfs(path.dirname(tempRoot)).then((stat) => stat.type === TMPFS, () => false));
-    const { autoMemoryDirectory: custom, cleanupPeriodDays: days } = settings;
+    const { autoMemoryDirectory: custom } = settings;
     return {
       configDir: this.at.configDir,
       homeDir: this.at.homeDir,
       tempRoot,
-      scratchpadStore: inMemory ? 'memory' : 'temp',
       customMemoryFolder: typeof custom === 'string' ? custom : null,
-      retentionDays: typeof days === 'number' ? days : 30,
+      expiry: await this.#readRules(known),
       projects: this.#projects,
+    };
+  }
+
+  /** `known`: folders Claude Code was started in, also those it keeps nothing for any more. */
+  async #readRules(known: string[]): Promise<Expiry> {
+    const folders = [...known, ...this.#projects.flatMap((one) => (one.folder && one.folderState === 'present' ? [one.folder] : []))];
+    this.#keeping = await keeping(this.at.configDir, folders, this.at.managedDir);
+    // The rules of a system hardly ever change.
+    if (Date.now() >= this.#askSystemAt || this.at.tempRoots.some((root) => !this.#clearing.has(root))) {
+      this.#clearing = new Map(await Promise.all(this.at.tempRoots.map(async (root) => [root, await this.#clearingOf(root)] as const)));
+      this.#askSystemAt = Date.now() + ASK_SYSTEM_AGAIN_AFTER;
+    }
+    const { days, desktop, by, paused } = this.#keeping;
+    const differs = desktop !== days && [...this.#sessions.values()].some(ofDesktop);
+    const temp = [...this.#clearing].map(([root, { after, known, restart }]) => ({ root, unused: after === null ? null : after / DAY, known, restart }));
+    return { days, ...(differs ? { desktop } : {}), by, paused, temp };
+  }
+
+  /** When a conversation can go. Whoever goes on with it moves that. */
+  #goesWith(stored: StoredTranscript): number | null {
+    const days = ofDesktop(stored) ? this.#keeping.desktop : this.#keeping.days;
+    const goes = days === null ? never : stored.modified + days * DAY;
+    return goes > LAST_DATE ? null : goes;
+  }
+
+  /** Adds when each file can go: with its conversation, or when the system clears away what was left alone. To the hour, as the latter moves with every look at a file. */
+  dated(files: Found[]): ScratchFile[] {
+    return files.map(this.dater());
+  }
+  dater(): (file: Found) => ScratchFile {
+    const goes = this.goesOf();
+    return (file) => (({ used: _, ...one }) => ({ ...one, goes: goes(file) }))(file);
+  }
+
+  /** The same for one after the other. There can be hundreds of thousands, so what a conversation's files have in common is only looked up when the next one begins. */
+  goesOf(): (file: Found) => number | null {
+    interface Its {
+      /** When its conversation goes. */
+      talk: number;
+      /** When the last one of its number goes: what lies in the folder for all projects belongs to every one of them. */
+      last: number;
+      orphan: boolean;
+      since: number;
+    }
+    const byId = Map.groupBy(this.#sessions.values(), (one) => one.sessionId);
+    const known = new Map<string, Its>();
+    const roots = [...this.#clearing].flatMap(([root, { after }]) => (after === null ? [] : [{ inside: root + path.sep, after }]));
+    const { days } = this.#keeping;
+    const shared = this.at.tempRoots.map((root) => path.join(root, 's') + path.sep);
+    const learn = (projectId: string, sessionId: string): Its => {
+      const own = this.#sessions.get(keyOf(projectId, sessionId));
+      // Filed under another project, a scratchpad goes with the last conversation of its number. With none at all, Claude Code leaves it alone.
+      const last = Math.max(...(byId.get(sessionId) ?? []).map((one) => this.#goesWith(one) ?? never));
+      const orphan = !byId.has(sessionId);
+      // What such a one left beside itself goes by the date of the folder that is in.
+      const since = orphan ? (statNow(path.join(this.projectFolder(projectId), sessionId))?.mtimeMs ?? never) : never;
+      return { talk: orphan ? never : own ? (this.#goesWith(own) ?? never) : last, last, orphan, since };
+    };
+    let [project, session]: [string | null, string | null] = [null, null];
+    let its: Its = { talk: never, last: never, orphan: true, since: never };
+    return ({ projectId, sessionId, area, path: file, modified, used }) => {
+      if (projectId !== project || sessionId !== session) {
+        const key = keyOf(projectId, sessionId);
+        its = known.get(key) ?? learn(projectId, sessionId);
+        known.set(key, its);
+        [project, session] = [projectId, sessionId];
+      }
+      let goes = its.talk < its.last && shared.some((one) => file.startsWith(one)) ? its.last : its.talk;
+      if (area !== 'results') {
+        for (const { inside, after } of roots) if (used + after < goes && file.startsWith(inside)) goes = used + after;
+      } else if (days !== null && (goes !== never || its.orphan)) goes = Math.min(goes, Math.min(modified, its.since) + days * DAY); // Long answers also go one by one.
+      return goes > LAST_DATE ? null : Math.floor(goes / HOUR) * HOUR;
     };
   }
 
@@ -268,6 +350,7 @@ export class ClaudeLibrary {
       running: project.running.some((one) => one.sessionId === sessionId),
       prompts: index.size ? index.asks.length : null, opening: index.firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 160),
       scratchpad: stored.scratchpad,
+      goes: this.#goesWith(stored),
     };
   }
 
@@ -384,7 +467,7 @@ export class ClaudeLibrary {
     return [...ids];
   }
 
-  async files(projectId: string): Promise<ScratchFile[]> {
+  async files(projectId: string): Promise<Found[]> {
     const before = this.#scratch.get(projectId);
     if (before && Date.now() < before.until) return before.files;
     const mine = this.#counting.get(projectId) ?? this.#count(projectId).finally(() => this.#counting.delete(projectId));
@@ -392,9 +475,9 @@ export class ClaudeLibrary {
     return mine;
   }
 
-  async #count(projectId: string): Promise<ScratchFile[]> {
+  async #count(projectId: string): Promise<Found[]> {
     const [started, changes] = [Date.now(), this.#changes];
-    const files: ScratchFile[] = [];
+    const files: Found[] = [];
     for (const sessionId of await this.sessionIds(projectId)) for (const one of await this.#walkOne(projectId, sessionId)) files.push(one);
     files.sort((a, b) => b.modified - a.modified);
     if (changes !== this.#changes) return files;
@@ -409,23 +492,23 @@ export class ClaudeLibrary {
     return files;
   }
 
-  async #walkOne(projectId: string, sessionId: string): Promise<ScratchFile[]> {
-    const files: ScratchFile[] = [];
+  async #walkOne(projectId: string, sessionId: string): Promise<Found[]> {
+    const files: Found[] = [];
     for (const folder of this.scratchpads(projectId, sessionId)) {
       const found = await walk(folder, { bundle: true });
       for (const one of found.files) {
         if (one.link !== null) continue;
-        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: lookOf(one.file), title: null, bundle: null, link: null });
+        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, used: one.used, look: lookOf(one.file), title: null, bundle: null, link: null });
       }
       for (const one of found.bundles) {
-        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: 'binary', title: null, bundle: { files: one.files }, link: null });
+        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, used: one.used, look: 'binary', title: null, bundle: { files: one.files }, link: null });
       }
     }
     return files;
   }
 
   /** The scratchpad of one session, newest first: what Claude just wrote and speaks of is to be found at once. */
-  async filesOf(projectId: string, sessionId: string): Promise<ScratchFile[]> {
+  async filesOf(projectId: string, sessionId: string): Promise<Found[]> {
     const key = keyOf(projectId, sessionId);
     const before = this.#own.get(key);
     const [started, changes] = [Date.now(), this.#changes];
@@ -437,7 +520,7 @@ export class ClaudeLibrary {
   }
 
   /** What a project's sessions left beside their scratchpads: output of background commands, and long answers saved as files. `among`: as one of many. */
-  async beside(projectId: string, among = false): Promise<ScratchFile[]> {
+  async beside(projectId: string, among = false): Promise<Found[]> {
     const before = this.#beside.get(projectId);
     if (before && Date.now() < before.until + (among && !this.#projects.find((one) => one.id === projectId)?.running.length ? QUIET_FOR : 0)) {
       // Its conversation may have been read since.
@@ -445,7 +528,7 @@ export class ClaudeLibrary {
       return before.files;
     }
     const changes = this.#changes;
-    const files: ScratchFile[] = [];
+    const files: Found[] = [];
     for (const sessionId of await this.sessionIds(projectId)) {
       for (const area of ['output', 'results'] as const) {
         for (const folder of this.places(projectId, sessionId, area)) {
@@ -455,7 +538,7 @@ export class ClaudeLibrary {
             const stat = one.link !== null && leads ? fs.statSync(one.path, { throwIfNoEntry: false }) : null;
             if (one.link !== null && !stat?.isFile()) continue;
             files.push({
-              kind: 'file', projectId, sessionId, area, file: one.file, path: one.path, bytes: stat ? stat.size : one.bytes, modified: stat ? stat.mtimeMs : one.modified,
+              kind: 'file', projectId, sessionId, area, file: one.file, path: one.path, bytes: stat ? stat.size : one.bytes, modified: stat ? stat.mtimeMs : one.modified, used: one.used,
               look: lookOf(one.file), title: this.titleOf(projectId, sessionId, area, one.file), bundle: null, link: null,
             });
           }
@@ -482,11 +565,36 @@ export class ClaudeLibrary {
   }
 
   /** Scratchpad files counted so far, without waiting. */
-  filesNow(projectId: string): ScratchFile[] {
+  filesNow(projectId: string): Found[] {
     return this.#scratch.get(projectId)?.files ?? [];
   }
 
-  #measuredFor(id: string): ScratchFile[] | null {
+  /** The few of them that say when the first one goes: of all in one folder, the one that was left alone for longest. Found once for every count. */
+  firstToGo(projectId: string): Found[] {
+    const files = this.filesNow(projectId);
+    const known = this.#firsts.get(files);
+    if (known) return known;
+    const byFolder = new Map<string, Found>();
+    for (const one of files) {
+      const folder = `${one.sessionId} ${one.path.slice(0, -one.file.length)}`;
+      const first = byFolder.get(folder);
+      if (!first || one.used < first.used) byFolder.set(folder, one);
+    }
+    const found = [...byFolder.values()];
+    this.#firsts.set(files, found);
+    return found;
+  }
+  /** From when on the first of these can go. */
+  firstOf(files: Found[], goesOf = this.goesOf()): number | null {
+    let first: number | null = null;
+    for (const one of files) {
+      const goes = goesOf(one);
+      if (goes !== null && (first === null || goes < first)) first = goes;
+    }
+    return first;
+  }
+
+  #measuredFor(id: string): Found[] | null {
     return this.#scratch.get(id)?.files ?? null;
   }
 
@@ -602,7 +710,13 @@ async function readLink(at: string): Promise<{ target: string; broken: boolean }
   return last === undefined ? null : { target: last, broken: !(await exists(last)) };
 }
 
+const never = Infinity;
+/** There are no dates after this one. Someone who writes 99999999 days means never. */
+const LAST_DATE = 8.64e15;
 const EDGE = 512 << 10;
+/** Claude Code keeps what was started in the desktop app, or last gone on with there, unless it is told otherwise. */
+const DESKTOP = new Set(['claude-desktop', 'claude-desktop-3p', 'local-agent']);
+const ofDesktop = ({ index }: StoredTranscript): boolean => index.entrypoints.some((one) => DESKTOP.has(one));
 
 /** A quick look at both ends of a transcript, enough for its title and folder. */
 async function peek(stored: StoredTranscript): Promise<void> {
@@ -622,6 +736,8 @@ async function peek(stored: StoredTranscript): Promise<void> {
     for (const line of lines) {
       const cwd = !found.folders.length && /"cwd":("(?:[^"\\]|\\.)*")/.exec(line)?.[1];
       if (cwd) found.folders.push(JSON.parse(cwd) as string);
+      const entry = /"entrypoint":"([\w-]+)"/.exec(line)?.[1];
+      if (entry) found.entrypoints = [found.entrypoints[0] || entry, entry];
       if (!found.started) found.started = Date.parse(/"timestamp":"([^"]+)"/.exec(line)?.[1] ?? '') || 0;
       if (!/^\{"type":"(ai|custom)-title"/.test(line)) continue;
       try {
@@ -635,6 +751,7 @@ async function peek(stored: StoredTranscript): Promise<void> {
     index.aiTitle ||= found.aiTitle;
     index.customTitle ||= found.customTitle;
     index.started ||= found.started;
+    index.entrypoints = found.entrypoints;
     if (!index.folders.length) index.folders.push(...found.folders);
   } finally {
     await handle.close();

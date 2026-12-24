@@ -13,6 +13,7 @@ Sienna shows you what is there, and makes it follow your project.
 - **Find anything.** One search over memory notes, conversations and files, in all your projects.
 - **Read it properly.** Formatted notes that link to each other, and conversations with Claude's steps folded away and your own messages one key apart.
 - **Browse the files.** Folders as they are on the disk, a gallery of every picture, video, sound and PDF, and the latest files of all projects by kind and by name.
+- **See when files expire.** Files, conversations and projects say from when on they can be deleted by themselves, and by what, where that can be known. Sort the files by that, and what goes next is on top.
 - **Follow a log while it is written.** New lines appear by themselves, and wait below when you scroll up. Errors and warnings are counted and one click away. Files of a hundred megabytes open at once, because they are read in parts. CSV opens as a table.
 - **Reconnect a renamed project.** Sienna notices when a project's folder is gone, suggests where it went, and moves notes, conversations, scratchpad and folder settings to the new place.
 - **Start a new project from an old one.** Copy what Claude knows, or let two folders share one memory.
@@ -59,7 +60,7 @@ A change that takes longer shows how far it is, on every page. If you close the 
 
 ## Good to know
 
-- **Scratchpads are temporary.** They live in the system's temp folder. On many Linux systems a restart deletes them; Sienna tells you when yours is one of them. Claude Code also deletes conversations and scratchpads that were not used for 30 days, unless you set `cleanupPeriodDays`. Memory notes stay.
+- **Scratchpads are temporary.** They live in the system's temp folder. On macOS and many Linux systems a restart deletes them, and the system also deletes what was not used for some days; Sienna reads its rules and tells you. Claude Code deletes a conversation with its scratchpad once it was not used for 30 days, unless you set `cleanupPeriodDays`. Memory notes stay. Every date is the earliest one, as what deletes only comes by now and then. Going on with a conversation moves its date. Reading or changing a file only puts off the system, not Claude Code.
 - **A backup is not encrypted.** It holds your conversations as they are. Your Claude login is never in it, but keys you typed into a conversation or into MCP settings are. It is an ordinary zip file with another ending.
 - **Only restore settings from your own backups.** MCP servers, allowed tools and personal settings can start programs. Sienna shows what they would run, and leaves them out unless you tick the box.
 - **Old paths inside conversations stay as they were.** After a move, a conversation may still mention the previous folder. It can be resumed all the same.

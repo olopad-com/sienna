@@ -68,6 +68,8 @@ export interface Conversation {
   opening: string;
   /** Scratchpad folder, when there was one at the last look. */
   scratchpad: string | null;
+  /** From when on it can be deleted by itself; null when nothing says so. */
+  goes: number | null;
 }
 
 /** What a session leaves behind: its scratchpad, what its background commands print, and long answers saved beside the conversation. */
@@ -89,6 +91,8 @@ export interface ScratchFile extends FileRef {
   path: string;
   bytes: number;
   modified: number;
+  /** From when on it can be deleted by itself, as things are now; null when nothing says so. */
+  goes: number | null;
   look: FileLook;
   /** What the command or answer behind it was for, when the conversation says so. Its own name means nothing to a person. */
   title: string | null;
@@ -120,6 +124,8 @@ export interface FolderRow {
   files: number | null;
   bytes: number | null;
   modified: number;
+  /** From when on the first file in it can be deleted by itself. */
+  goes: number | null;
   /** The newest pictures inside, for a glimpse of it. */
   pictures: { path: string; modified: number }[];
   /** Open in Claude Code now. */
@@ -187,11 +193,33 @@ export interface Library {
   configDir: string;
   homeDir: string;
   tempRoot: string;
-  /** `memory`: the temp folder lives in RAM and a restart certainly empties it. `temp`: the system may. */
-  scratchpadStore: 'memory' | 'temp';
   customMemoryFolder: string | null;
-  retentionDays: number;
+  expiry: Expiry;
   projects: Project[];
+}
+
+/** What deletes conversations and scratchpads by itself. */
+/** What the system does by itself in one of the temp folders Claude Code uses. */
+export interface Temp {
+  root: string;
+  /** Days after which it deletes what was neither read nor changed; null when it doesn't. */
+  unused: number | null;
+  /** False when nothing says what it does. */
+  known: boolean;
+  /** A restart empties it. */
+  restart: boolean;
+}
+export interface Expiry {
+  /** Days after it was last used that Claude Code deletes a conversation, with all it left behind; null while its clean-up stands still. */
+  days: number | null;
+  /** The same for those of the desktop app; null when they stay. Only there when some are kept for another time than the rest. */
+  desktop?: number | null;
+  /** The folder whose settings say so. They count for all projects. */
+  by: string | null;
+  /** The settings file because of which it stands still. */
+  paused: string | null;
+  /** The one Claude Code writes to now comes first. */
+  temp: Temp[];
 }
 
 export interface Hit {

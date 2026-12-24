@@ -5,7 +5,8 @@ import path from 'node:path';
 import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
-import { button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, until, wayTo, withTalk, type Scenario } from './steps.ts';
+import { expires } from '../../src/ui/words.ts';
+import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, twice, until, wayTo, withTalk, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -14,6 +15,7 @@ export const inTide = async (o: Opened): Promise<void> => {
   await row(o, 'Fix the spring tide drift').click();
   await place(o, 'Fix the spring tide drift').waitFor();
 };
+const DAY = 86_400_000;
 const line = (i: number): string => `2026-03-14 16:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${i % 100 === 50 ? 'ERROR' : 'INFO '} display: line ${i} drawn${i === 1234 ? ' needle' : ''}\n`;
 export const lines = (from: number, n: number): string => Array.from({ length: n }, (_, i) => line(from + i)).join('');
 export const footer = (o: Opened) => o.page.locator('main .reader footer');
@@ -90,6 +92,36 @@ export const fileScenarios: Scenario[] = [
     await heading(o, 'just-now.log').waitFor();
     await footer(o).getByText('Following').first().waitFor();
     assert.ok(await footer(o).getByText('Scroll up to stop').evaluate((one) => one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight), 'how to stop it can be read');
+  }],
+  ['the second press of a double click only counts for what the first one was on', async (o) => {
+    await inTide(o);
+    await twice(o, row(o, 'check'), () => row(o, 'result.json').waitFor());
+    await o.page.waitForTimeout(200);
+    assert.ok(await place(o, 'check').isVisible(), 'nothing in the folder is opened');
+    await row(o, 'result.json').click();
+    await o.page.getByRole('heading', { level: 1, name: 'result.json' }).waitFor();
+    await o.page.keyboard.press('Alt+ArrowLeft');
+    await o.page.keyboard.press('Alt+ArrowLeft');
+    await show(o, 'Gallery').click();
+    const dialog = o.page.getByRole('dialog');
+    await twice(o, tile(o, 'phone.svg'), () => dialog.waitFor());
+    await o.page.waitForTimeout(200);
+    assert.ok(await dialog.isVisible(), 'a picture that is opened stays');
+    await o.page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    // On a Mac the first press only brings the window to the front, and the page hears of the second alone.
+    await back(o);
+    await tile(o, 'phone.svg').click({ trial: true });
+    await o.page.mouse.down({ clickCount: 2 });
+    await o.page.mouse.up({ clickCount: 2 });
+    await dialog.waitFor();
+    await o.page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await o.page.getByTitle('Back up everything').click();
+    const box = o.page.locator('main label').filter({ hasText: 'Scratchpad files' });
+    const was = await box.getByRole('checkbox').isChecked();
+    await twice(o, box, () => until('the first press', async () => (await box.getByRole('checkbox').isChecked()) !== was));
+    await until('both presses', async () => (await box.getByRole('checkbox').isChecked()) === was);
   }],
   ['the gallery opens pictures over the whole window, and a drag never closes them', async (o) => {
     await inTide(o);
@@ -711,6 +743,77 @@ export const fileScenarios: Scenario[] = [
     await look();
     await until('it left the list', async () => (await rows.count()) === before - 1);
   }],
+  ['says what goes by itself, and what goes next', async (o) => {
+    const talk = await talkOf(o);
+    const last = Date.now() - 2.6 * DAY;
+    const [first, later] = [expires(last + 3 * DAY), expires(Date.now() + 2 * DAY)];
+    await nav(o, /^Files/).click();
+    const dates = async (): Promise<string[]> => (await files(o).locator('.row .expires').allTextContents()).map((one) => one.trim());
+    await until('a date for both projects', async () => (await dates()).filter(Boolean).length === 2);
+    await files(o).getByText(/Claude Code deletes a conversation and its files 3 days after it was last used\.$/).waitFor();
+    await files(o).getByRole('columnheader', { name: 'Expires' }).getByRole('button').click();
+    await until('the first to go is on top', async () => (await files(o).locator('.row .name').first().textContent())?.includes('tide-clock') ?? false);
+    assert.deepEqual(await dates(), [first, later]);
+    await row(o, 'tide-clock').click();
+    await row(o, 'Fix the spring tide drift').click();
+    await row(o, 'compare.csv').click();
+    await o.page.locator('main .meta').getByText(`Expires ${first}`).waitFor();
+    await o.page.locator('main .project').click();
+    await o.page.locator('main').getByText(`Deleted by Claude Code 3 days after they were last used. The first can go ${first}.`).waitFor();
+    await o.page.locator('main').getByRole('button', { name: 'Show conversations' }).click();
+    await o.page.locator('section [data-row]').filter({ hasText: 'Fix the spring tide drift' }).first().click();
+    await o.page.locator('main .meta').getByText(`Expires ${first}`).waitFor();
+    // Whoever goes on with it keeps it.
+    await fsp.appendFile(talk, `${JSON.stringify({ type: 'user', uuid: 'said-now', timestamp: new Date().toISOString(), message: { role: 'user', content: 'Go on' } })}\n`);
+    await back(o);
+    await until('its date moves', async () => !(await o.page.locator('main .meta').textContent())?.includes(`Expires ${first}`));
+  }, { prepare: async (sample) => {
+    await fsp.writeFile(path.join(sample.configDir, 'settings.json'), '{ "cleanupPeriodDays": 3 }');
+    for (const name of ['tide-clock', 'harbour-map']) {
+      const folder = data({ sample }, name);
+      const drift = path.basename(path.dirname(await pads({ sample }, 'tide-clock')));
+      for (const one of await fsp.readdir(folder, { recursive: true, withFileTypes: true })) {
+        if (!one.isFile()) continue;
+        const at = (Date.now() - (one.name.startsWith(drift) ? 2.6 : 1) * DAY) / 1000;
+        await fsp.utimes(path.join(one.parentPath, one.name), at, at);
+      }
+    }
+  } }],
+  ['a list by what goes next stays in its order while someone goes through it', async (o) => {
+    // Every look at a file moves its date, as it does where the system deletes what was not used.
+    await o.app.evaluate(({ ipcMain }) => {
+      const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };
+      const answer = all.get('service')!;
+      const seen = new Set<string>();
+      const day = 86_400_000;
+      all.set('service', async (event, method, args) => {
+        const said = (await answer(event, method, args)) as { value?: { files?: { path: string; goes: number | null }[] } };
+        if (method === 'text') seen.add((args[0] as { file: string }).file);
+        if (method === 'folder') for (const one of said.value?.files ?? []) one.goes = Date.now() + day * (((name) => (seen.has(name) ? 9 : 1 + ['a.txt', 'b.txt', 'c.txt'].indexOf(name) || 8))(one.path.split(/[\\/]/).at(-1)!));
+        return said;
+      });
+    });
+    await inTide(o);
+    await files(o).getByRole('columnheader', { name: 'Expires' }).getByRole('button').click();
+    const names = async (): Promise<string[]> => (await files(o).locator('.row .name').allTextContents()).map((one) => one.trim()).filter((one) => /^[abc]\.txt/.test(one)).map((one) => one.slice(0, 5));
+    await until('what goes next is on top', async () => (await names()).join() === 'a.txt,b.txt,c.txt');
+    const dates = async (): Promise<string> => (await row(o, 'a.txt').locator('xpath=ancestor::*[@role="row"]').locator('.expires').textContent())?.trim() ?? '';
+    assert.equal(await dates(), 'from tomorrow');
+    await row(o, 'a.txt').click();
+    await heading(o, 'a.txt').waitFor();
+    await back(o);
+    await o.page.waitForTimeout(300);
+    for (const next of ['b.txt', 'c.txt']) {
+      await row(o, next === 'b.txt' ? 'a.txt' : 'b.txt').focus();
+      await o.page.keyboard.press('ArrowDown');
+      await heading(o, next).waitFor();
+      await back(o);
+    }
+    assert.deepEqual(await names(), ['a.txt', 'b.txt', 'c.txt']);
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) await fsp.writeFile(path.join(pad, name), name);
+  } }],
   ['an open conversation grows while Claude works in it', async (o) => {
     await search(o).fill('Fix the spring tide drift');
     await o.page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).first().click();

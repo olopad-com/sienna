@@ -14,7 +14,7 @@
   import Head from '../parts/Head.svelte';
   import { needsHelp, store, TOP } from '../store.svelte.ts';
   import { factsOf, groundOf, thumb } from '../thumbs.ts';
-  import { baseName, dateOnly, foundThere, fullDate } from '../words.ts';
+  import { baseName, expires, foundThere, fullDate, lasting, ofDesktop } from '../words.ts';
 
   let { projectId }: { projectId: string } = $props();
   const project = $derived(store.project(projectId));
@@ -33,8 +33,6 @@
   const types = $derived(NOTE_TYPES.map((type) => ({ type, kind: noteKind(type), total: kept?.notes.filter((one) => one.type === type).length ?? 0 })).filter((one) => one.total));
   const sorts = $derived(SORTS.map((sort) => ({ sort, kind: SORT_KINDS[sort], total: kept?.sorts[sort] ?? 0 })).filter((one) => one.total));
   const pictures = $derived((kept?.pictures ?? []).filter((one) => factsOf(one) !== 'broken'));
-  /** Claude Code deletes a conversation this many days after it was last used. */
-  const oldest = $derived(kept?.conversations.at(-1)?.modified ?? 0);
   const place = $derived({ ...TOP, projectId });
   function notes(type: string | null = null): void {
     store.within(projectId);
@@ -48,10 +46,21 @@
     store.viewer = { files: pictures, at: pictures.indexOf(at) };
   }
   const shared = $derived(project?.memoryLink?.projectId ?? null);
-  const until = (time: number): string => {
-    const at = time + (library?.retentionDays ?? 30) * 86_400_000;
-    return at < Date.now() ? 'The oldest here can go any day.' : `The oldest here goes on ${dateOnly(at)}.`;
-  };
+  const first = (goes: number | null | undefined): string => (goes == null ? '' : `The first can go ${expires(goes)}.`);
+  /** What deletes its conversations, and what deletes its files. */
+  const fates = $derived.by(() => {
+    if (!library) return { talks: '', files: '' };
+    const { days, desktop, by, paused } = library.expiry;
+    // Where its files are, or will be.
+    const temp = kept?.filesTotal ? library.expiry.temp.filter(({ root }) => kept?.temp.includes(root)) : library.expiry.temp;
+    const unused = temp.reduce<number | null>((least, one) => (one.unused === null || (least !== null && least < one.unused) ? least : one.unused), null);
+    const goes = (kept?.conversations ?? []).map((one) => one.goes);
+    const dates = goes.filter((one) => one !== null);
+    const talks = days === null ? `Claude Code deletes none of them at the moment, because it can’t make sense of ${store.tidy(paused ?? 'its settings')}.`
+      : [`Deleted by Claude Code ${count(days, 'day')} after they were last used${by === null || by === project?.folder ? '' : `, because of the settings of ${store.nameOf(by)}`}.`, first(dates.length ? Math.min(...dates) : null), desktop !== undefined && (goes.length > dates.length || desktop !== null) ? ofDesktop(desktop) : ''].filter(Boolean).join(' ');
+    const ways = [days === null || (!project?.conversations && kept?.goes === null) ? '' : 'with their conversation', temp.some((one) => one.restart) ? 'when the computer restarts' : '', unused === null ? (temp.every((one) => one.known) ? '' : 'when the system clears its temp folder') : unused === 0 ? 'by the system every day' : `after ${lasting(unused)} in which nothing read or changed them`].filter(Boolean);
+    return { talks, files: ways.length ? `Deleted ${new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(ways)}. ${first(kept?.goes)}` : 'Nothing deletes them by itself.' };
+  });
   const show = (path: string): void => void store.attempt(() => host.openFolder(path));
 </script>
 
@@ -110,9 +119,9 @@
     <div class="kept">
       {@render part({ ...noteKind('project'), icon: Notes }, count(project.notes, 'memory note'), project.noteBytes, 'Read at the start of every session. They stay until you or Claude remove them.', project.notes ? () => notes() : null, 'Show notes',
         types.map((one) => ({ ...one, open: () => notes(one.type) })))}
-      {@render part(TALK, count(project.conversations, 'conversation'), project.conversationBytes, `Deleted by Claude Code ${library?.retentionDays ?? 30} days after they were last used. ${oldest ? until(oldest) : ''}`, project.conversations ? conversations : null, 'Show conversations', [])}
+      {@render part(TALK, count(project.conversations, 'conversation'), project.conversationBytes, fates.talks, project.conversations ? conversations : null, 'Show conversations', [])}
       {@render part(SORT_KINDS.media, project.files === null ? 'Files' : count(kept?.filesTotal ?? project.files, 'file'), project.scratchpadBytes,
-        library?.scratchpadStore === 'memory' ? 'The scratchpad is kept in this computer’s memory: a restart deletes it.' : 'The scratchpad is kept in the temp folder, which the system empties now and then.', project.files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
+        fates.files, project.files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
         sorts.map((one) => ({ ...one, open: () => store.browse(one.sort === 'media' ? { place, show: 'gallery', only: null } : { place, show: 'latest', only: one.sort }) })))}
     </div>
     {#if pictures.length}

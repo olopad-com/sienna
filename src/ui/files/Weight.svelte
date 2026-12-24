@@ -6,6 +6,7 @@
   import { service } from '../api.svelte.ts';
   import { folderKind, SORT_KINDS, type Kind } from '../kinds.ts';
   import { store } from '../store.svelte.ts';
+  import { rulesOf } from '../words.ts';
   import { Live } from './live.svelte.ts';
   import { keyOf } from './names.ts';
 
@@ -25,7 +26,7 @@
   const total = $derived(parts.reduce((sum, one) => sum + one.bytes, 0));
   const kindOf = (sort: Weight['sort']): Kind => (sort === 'packages' ? { ...folderKind('packages'), word: 'Packages' } : SORT_KINDS[sort]);
   const top = $derived(folder.place.folder === '' && folder.place.area === 'scratchpad');
-  const warning = $derived(store.library?.scratchpadStore === 'memory' ? 'Kept in this computer’s memory: a restart deletes them.' : 'Kept in the temp folder, which the system empties now and then.');
+  const rules = $derived(store.library && rulesOf(store.library.expiry, store.nameOf, (path) => store.tidy(path)));
 </script>
 
 <footer>
@@ -37,7 +38,7 @@
       {#each parts.slice(0, LEGEND) as { sort, bytes } (sort)}{const { icon: Icon, tone, word } = $derived(kindOf(sort))}<span class="k-{tone}"><Icon size={16} />{word} {formatBytes(bytes)}</span>{/each}
     </span>
   </p>
-  {#if top}<p class="warning"><Hourglass size={16} />{warning}</p>{/if}
+  {#if top && rules}<p class="rules"><Hourglass size={16} />{rules}</p>{/if}
 </footer>
 
 <style>
@@ -49,10 +50,11 @@
   .bar span:only-child { border-radius: 4px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
   strong { font-weight: 600; color: var(--ink); }
-  .warning, .legend, .legend span { display: flex; align-items: center; gap: 7px; }
+  .rules, .legend, .legend span { display: flex; align-items: center; gap: 7px; }
   .legend { flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
   .legend span { white-space: nowrap; }
   .legend :global(svg) { color: var(--tone); }
-  .warning :global(svg) { color: var(--muted); }
+  .rules { align-items: baseline; text-wrap: pretty; }
+  .rules :global(svg) { flex: none; translate: 0 2px; color: var(--muted); }
   @container (max-width: 860px) { footer { display: flex; flex-wrap: wrap; gap: 9px 20px; padding: 12px 20px; } .bar { flex: 1 0 100%; } .legend { display: none; } }
 </style>

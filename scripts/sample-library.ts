@@ -161,7 +161,7 @@ export async function makeSample(root: string): Promise<Sample> {
   for (const folder of [harbour, orchard, app, notes, ...small.map(([name]) => code(name))]) await fsp.mkdir(folder, { recursive: true });
 
   await write(path.join(configDir, 'CLAUDE.md'), '# My rules\n\nPlain words. Small changes.\n');
-  await write(path.join(configDir, 'settings.json'), '{\n  "cleanupPeriodDays": 30\n}\n');
+  await write(path.join(configDir, 'settings.json'), '{\n  "cleanupPeriodDays": 365\n}\n');
   await write(path.join(configDir, '.credentials.json'), '{"secret":"never-in-a-backup"}\n');
   await write(path.join(configDir, 'history.jsonl'), `${JSON.stringify({ display: 'why is it late', timestamp: NOW, project: tide })}\n${JSON.stringify({ display: 'add moorings', timestamp: NOW, project: harbour })}\n`);
   const settings = (extra: object = {}): object => ({ allowedTools: [], mcpServers: {}, enabledMcpjsonServers: [], hasTrustDialogAccepted: true, ...extra });

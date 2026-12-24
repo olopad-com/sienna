@@ -461,10 +461,10 @@ test('a conversation that Claude Code deleted is gone everywhere', async (t) => 
 test('a typing mistake in settings.json keeps nothing from being shown', async (t) => {
   const b = await bench(t);
   const before = b.library.projects.length;
-  for (const text of ['{\n  "cleanupPeriodDays": 30,\n}\n', '', 'null']) {
+  for (const [text, days] of [['{\n  "cleanupPeriodDays": 30,\n}\n', null], ['', 30], ['null', 30]] as const) {
     await fsp.writeFile(path.join(b.configDir, 'settings.json'), text);
     await b.look();
-    assert.deepEqual([b.library.projects.length, (await b.library.scan()).retentionDays], [before, 30]);
+    assert.deepEqual([b.library.projects.length, (await b.library.scan()).expiry.days], [before, days]);
   }
 });
 

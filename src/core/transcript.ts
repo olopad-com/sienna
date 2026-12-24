@@ -29,6 +29,8 @@ export interface TranscriptIndex {
   firstPrompt: string;
   started: number;
   lastTime: number;
+  /** Where it was started, and where it was last gone on with: "cli", "claude-vscode", "claude-desktop". */
+  entrypoints: [first: string, last: string];
   /** Working folders seen, first one first. */
   folders: string[];
   /** Files Claude opened or wrote, used to recognise a project that moved. */
@@ -54,6 +56,7 @@ interface RawRecord {
   uuid?: string;
   timestamp?: string;
   cwd?: string;
+  entrypoint?: string;
   isMeta?: boolean;
   isSidechain?: boolean;
   isCompactSummary?: boolean;
@@ -89,7 +92,7 @@ const isStop = (record: RawRecord, blocks: RawBlock[]): boolean => {
 
 export const emptyIndex = (): TranscriptIndex => ({
   size: 0, mark: '', offsets: [], lengths: [], text: '', starts: [], times: [], asks: [], said: [], failures: [], customTitle: '', aiTitle: '', firstPrompt: '',
-  started: 0, lastTime: 0, folders: [], touched: new Set(), names: new Map(), asked: new Map(),
+  started: 0, lastTime: 0, entrypoints: ['', ''], folders: [], touched: new Set(), names: new Map(), asked: new Map(),
 });
 
 /** Wrappers Claude Code adds around what the person typed. */
@@ -133,6 +136,7 @@ export async function readOn(file: string, index: TranscriptIndex): Promise<Tran
     else if (record.type === 'custom-title') index.customTitle = record.customTitle ?? index.customTitle;
     if (record.type !== 'user' && record.type !== 'assistant') return;
     if (record.cwd && !index.folders.includes(record.cwd)) index.folders.push(record.cwd);
+    if (typeof record.entrypoint === 'string') index.entrypoints = [index.entrypoints[0] || record.entrypoint, record.entrypoint];
     const time = record.timestamp ? Date.parse(record.timestamp) : 0;
     if (time) {
       index.started ||= time;

@@ -91,11 +91,12 @@ export class Search {
       const found = match(query, conversation.title, index.text);
       if (found) scored.conversations.push({ score: found.score, time: conversation.modified, hit: toHit(conversation, index.text, found, found.at < 0 ? null : recordAt(index, found.at)) });
     }
+    const dated = this.#library.dater();
     for (const project of this.#library.projects) {
       for (const file of [...this.#library.filesNow(project.id), ...(await this.#library.beside(project.id, true))]) {
         const name = file.title ?? file.file.slice(file.file.lastIndexOf('/') + 1);
         if (query.words.every((word) => word.test(file.file) || word.test(name))) {
-          scored.files.push({ score: query.words.every((word) => word.test(name)) ? 1 : 0, time: file.modified, hit: { item: file, before: '', match: '', after: '', count: 1, message: null } });
+          scored.files.push({ score: query.words.every((word) => word.test(name)) ? 1 : 0, time: file.modified, hit: { item: dated(file), before: '', match: '', after: '', count: 1, message: null } });
         }
       }
     }

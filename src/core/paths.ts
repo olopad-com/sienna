@@ -20,6 +20,8 @@ export interface Locations {
   /** Temp folders that may hold scratchpads, most likely first. */
   tempRoots: string[];
   homeDir: string;
+  /** Where an organisation puts settings that nobody can overrule, when that is not the usual place. */
+  managedDir?: string;
 }
 
 const LONGEST_NAME = 200;
@@ -61,7 +63,7 @@ export function findLocations(env: NodeJS.ProcessEnv = process.env, homeDir = os
   return { configDir, projectsDir: realPath(path.join(configDir, 'projects')), configFile, tempRoots: findTempRoots(env), homeDir };
 }
 
-function realPath(folder: string): string {
+export function realPath(folder: string): string {
   try {
     return fs.realpathSync.native(folder);
   } catch {

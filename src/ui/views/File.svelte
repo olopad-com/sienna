@@ -25,7 +25,7 @@
   import { placeOf, store } from '../store.svelte.ts';
   import { neighbourFinder } from '../talk.ts';
   import { groundOf, look as learn } from '../thumbs.ts';
-  import { baseName, fullDate } from '../words.ts';
+  import { baseName, expires, fullDate, isSoon, rulesOf, savedRule, tempOf } from '../words.ts';
 
   let { projectId, sessionId, area, file: name, path }: FileRef = $props();
 
@@ -121,6 +121,11 @@
   const bytes = $derived(told?.bytes ?? file?.bytes ?? 0);
   const modified = $derived(Math.max(told?.modified ?? 0, file?.modified ?? 0));
   const live = $derived(file !== null && !gone && sortOf(file) === 'log' && shape === 'text' && bytes > 0 && now - modified < LIVE);
+  const rules = $derived.by(() => {
+    const expiry = store.library?.expiry;
+    if (!expiry) return '';
+    return area === 'results' ? savedRule(expiry, store.nameOf) : rulesOf({ ...expiry, temp: tempOf(expiry.temp, file?.path ?? '') }, store.nameOf, (path) => store.tidy(path));
+  });
   /** Programs for these show what Sienna can’t. */
   const opens = $derived(/^(?:docx|xlsx|pptx|odt|ods|odp|pdf|html?)$/.test(extensionOf(name)) || playsElsewhere({ file: name }));
   const copy = $derived(!file ? null : formatted && note !== null ? { label: 'Copy the text', done: 'Copied', text: () => note ?? '' } : told?.copy || { label: 'Copy the path', done: 'Path copied', text: () => file?.path ?? '' });
@@ -190,7 +195,8 @@
       {#if file?.title}<span class="one-line">{baseName(name)}</span>{/if}
       {#if bytes > 0 && shape !== 'link'}<span>{formatBytes(bytes)}</span>{/if}
       {#if modified}<span class={['when', { live }]}><span>{fullDate(modified)}</span>{#if live}<strong>Being written</strong>{/if}</span>{/if}
-      <span class="more">
+      {#if file?.goes != null && !gone}<span class={['goes', { soon: isSoon(file.goes, now) }]} title={rules}>Expires {expires(file.goes, now)}</span>{/if}
+      <span class={['more', { facts: shape === 'text' || shape === 'image' || shape === 'video' || shape === 'audio' }]}>
         {#if told?.lines}<span>{count(told.lines, 'line')}</span>{/if}
         {#if size && !name.endsWith('.svg')}<span>{size.width} × {size.height}</span>{/if}
         {#if length}<span>{timeOf(length)}</span>{/if}
@@ -258,9 +264,13 @@
   .when > * { grid-area: 1 / 1; }
   .when strong { font-weight: 600; }
   .live > span { visibility: hidden; }
-  .deleted { color: var(--warn); font-weight: 600; }
+  .deleted, .soon { color: var(--warn); font-weight: 600; }
   /* What a file still learns about itself, such as its lines, must not move its text: it gets the room that is left in the last row. */
-  .more { flex: 1 1 0; min-width: 0; height: 1lh; margin-left: -14px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 0 14px; }
+  /* Being looked at moves the date, which moves nothing else. */
+  .goes { min-width: 148px; }
+  .more { flex: 1 1 140px; min-width: 0; height: 1lh; margin-left: -14px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 0 14px; }
+  .facts { flex-basis: 196px; }
+  @container (max-width: 700px) { .more { flex-basis: 0; } }
   .more::before { content: ''; height: 1lh; }
   .place { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; }
   .place:hover { color: var(--ink); }

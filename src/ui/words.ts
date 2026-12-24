@@ -1,4 +1,5 @@
-import type { Project } from '../core/types.ts';
+import type { Expiry, Project, Temp } from '../core/types.ts';
+import { count } from '../shared/format.ts';
 
 const day = 86_400_000;
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
@@ -17,6 +18,42 @@ export function when(time: number): string {
 }
 export const fullDate = (time: number): string => (time ? `${DATE_YEAR.format(time)}, ${TIME.format(time)}` : '');
 export const dateOnly = (time: number): string => DATE_YEAR.format(time);
+
+/** The first day something can go by itself: "any time now", "from tomorrow", "from 12 Mar". */
+export function expires(goes: number, now = Date.now()): string {
+  if (goes <= now) return 'any time now';
+  const days = Math.round((startOfDay(goes) - startOfDay(now)) / day);
+  return `from ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : (new Date(goes).getFullYear() === new Date(now).getFullYear() || days < 180 ? DATE : DATE_YEAR).format(goes)}`;
+}
+/** Today or tomorrow. */
+export const isSoon = (goes: number | null, now = Date.now()): boolean => goes !== null && startOfDay(goes) - startOfDay(now) < 1.5 * day;
+
+/** "10 days", "12 hours". */
+export const lasting = (days: number): string => (days < 2 && days % 1 ? count(Math.max(1, Math.round(days * 24)), 'hour') : count(Math.round(days), 'day'));
+const because = (by: string | null, name: (folder: string) => string): string => (by === null ? '' : `, because of the settings of ${name(by)}`);
+/** Everything that deletes scratchpads by itself, in the order in which it comes to most of them. */
+export function rulesOf({ days, desktop, by, paused, temp }: Expiry, name: (folder: string) => string, tidy: (path: string) => string): string {
+  // Only where they differ is it worth saying which of the temp folders is meant.
+  const same = new Set(temp.map(({ root: _, ...rules }) => JSON.stringify(rules))).size < 2;
+  return [
+    ...(same ? temp.slice(0, 1) : temp).flatMap(({ root, unused, known, restart }) => {
+      const here = same ? '' : ` in ${tidy(root)}`;
+      return [
+        restart ? `Restarting the computer deletes all scratchpads${here}.` : '',
+        unused ? `The system deletes files${here} that nothing has read or changed for ${lasting(unused)}.` : unused === 0 ? `The system deletes the files${here || ' in its temp folder'} every day.` : known ? '' : `The system can clear ${here ? tidy(root) : 'its temp folder'}, too, and doesn’t say when.`,
+      ];
+    }),
+    days !== null ? `Claude Code deletes a conversation and its files ${count(days, 'day')} after it was last used${because(by, name)}.${desktop === undefined ? '' : ` ${ofDesktop(desktop)}`}`
+    : paused !== null ? `Claude Code deletes nothing by itself at the moment, because it can’t make sense of ${tidy(paused)}.` : '',
+  ].filter(Boolean).join(' ');
+}
+/** An answer that Claude Code saved with a conversation also goes one by one. */
+export const savedRule = ({ days, by }: Expiry, name: (folder: string) => string): string =>
+  days === null ? '' : `Claude Code deletes an answer it saved ${count(days, 'day')} after it was written, or earlier with its conversation${because(by, name)}.`;
+/** The conversations of the desktop app have a period of their own. */
+export const ofDesktop = (days: number | null): string => (days === null ? 'Those of its desktop app stay.' : `Those of its desktop app go after ${count(days, 'day')}.`);
+/** The temp folder a file is in. An answer that Claude Code saved with a conversation is in none. */
+export const tempOf = (temp: Temp[], file: string): Temp[] => temp.filter(({ root }) => file.startsWith(root) && /^[\\/]/.test(file.slice(root.length)));
 
 const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long' });
 const MONTH_YEAR = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });

@@ -12,6 +12,8 @@ export interface Entry {
   path: string;
   bytes: number;
   modified: number;
+  /** Last read or changed in any way, which is what a system goes by that clears its temp folder. */
+  used: number;
   mode: number;
   link: string | null;
 }
@@ -22,6 +24,8 @@ export interface Bundle {
   files: number;
   bytes: number;
   modified: number;
+  /** Of the file that was left alone for longest. */
+  used: number;
 }
 
 /** Folders of downloaded or generated files, which can be fetched again. */
@@ -77,6 +81,8 @@ export async function listFolder(folder: string): Promise<fs.Dirent[]> {
 /** On Linux a name can be any bytes. One that is no text comes with this sign in it, and nothing is found under that. */
 const garbled = (name: string): boolean => name.includes('\ufffd');
 
+export const lastUsed = (stat: fs.Stats): number => Math.max(stat.atimeMs, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs);
+
 /** Every file below a folder, the folders with nothing in them, and what can't be read. With `bundle`, dependency folders come back as one entry each. */
 export async function walk(root: string, options: { bundle?: boolean } = {}): Promise<{ files: Entry[]; bundles: Bundle[]; empty: string[]; closed: string[] }> {
   const files: Entry[] = [];
@@ -112,7 +118,7 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
       try {
         const stat = fs.lstatSync(full);
         const link = entry.isSymbolicLink() ? fs.readlinkSync(full) : null;
-        files.push({ file, path: full, bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, mode: stat.mode, link });
+        files.push({ file, path: full, bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, used: lastUsed(stat), mode: stat.mode, link });
       } catch (error) {
         // Most often it was deleted while we were looking: Claude Code may be running.
         if (!isGone(error) || garbled(entry.name)) closed.push(full);
@@ -126,11 +132,13 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
     if (![inside.files, inside.empty, inside.closed].some((one) => one.length)) return void empty.push(file);
     let modified = 0;
     let bytes = 0;
+    let used = Date.now();
     for (const entry of inside.files) {
       bytes += entry.bytes;
       if (entry.modified > modified) modified = entry.modified;
+      if (entry.used < used) used = entry.used;
     }
-    bundles.push({ file, path: folder, files: inside.files.length, bytes, modified });
+    bundles.push({ file, path: folder, files: inside.files.length, bytes, modified, used });
   }
 
   await visit(root, '');

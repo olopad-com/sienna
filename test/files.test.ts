@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Place, ScratchFile } from '../src/core/types.ts';
 import { behindOf } from '../src/ui/files/behind.ts';
-import { beingWritten, captionOf, exactly, keyOf, lasting, parentOf, sameFiles, sorted, splitName, typeOf } from '../src/ui/files/names.ts';
+import { beingWritten, captionOf, exactly, keyOf, lasting, parentOf, sameFiles, sorted, splitName, typeOf, type Column } from '../src/ui/files/names.ts';
 import { weigh } from '../src/shared/sorts.ts';
 import { fitScale, held, otherScale, zoomed } from '../src/ui/files/zoom.ts';
 
@@ -34,14 +34,16 @@ test('goes up one level at a time, to all projects', () => {
   assert.deepEqual(way, ['folder a/b', 'folder a', 'output', 'session', 'project', 'top']);
 });
 
-test('folders stay first, whatever the order', () => {
-  const row = (name: string, rank: number, bytes: number, modified: number): { name: string; rank: number; bytes: number; modified: number; word: string } => ({ name, rank, bytes, modified, word: name.split('.').at(-1)! });
-  const rows = [row('b.log', 3, 5, 1), row('hour-10.svg', 3, 9, 3), row('hour-9.svg', 3, 9, 2), row('frames', 2, 1, 9), row('check', 2, 40, 1)];
-  const names = (by: 'name' | 'kind' | 'size' | 'changed', down: boolean): string[] => sorted(rows, { by, down }).map((one) => one.name);
+test('folders stay first, but not where the question is what goes next', () => {
+  const row = (name: string, rank: number, bytes: number, modified: number, due: number | null): Parameters<typeof sorted>[0][number] => ({ name, rank, bytes, modified, due, word: name.split('.').at(-1)! });
+  const rows = [row('b.log', 3, 5, 1, null), row('hour-10.svg', 3, 9, 3, 7), row('hour-9.svg', 3, 9, 2, 8), row('frames', 2, 1, 9, null), row('check', 2, 40, 1, 9)];
+  const names = (by: Column, down: boolean): string[] => sorted(rows, { by, down }).map((one) => one.name);
   assert.deepEqual(names('name', false), ['check', 'frames', 'b.log', 'hour-9.svg', 'hour-10.svg']);
   assert.deepEqual(names('name', true), ['frames', 'check', 'hour-10.svg', 'hour-9.svg', 'b.log']);
   assert.deepEqual(names('size', true), ['check', 'frames', 'hour-9.svg', 'hour-10.svg', 'b.log']);
   assert.deepEqual(names('changed', true), ['frames', 'check', 'hour-10.svg', 'hour-9.svg', 'b.log']);
+  assert.deepEqual(names('expires', false), ['hour-10.svg', 'hour-9.svg', 'check', 'frames', 'b.log']);
+  assert.deepEqual(names('expires', true), ['check', 'hour-9.svg', 'hour-10.svg', 'frames', 'b.log'], 'what has no date stays last');
 });
 
 test('says when and how long in the words of a person', () => {

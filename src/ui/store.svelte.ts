@@ -250,6 +250,11 @@ class Store {
   name(id: string): string {
     return this.names.get(id) ?? this.project(id)?.name ?? id;
   }
+  /** What people call the project in this folder. */
+  nameOf = (folder: string): string => {
+    const its = this.library?.projects.find((one) => one.folder === folder);
+    return its ? this.name(its.id) : this.tidy(folder);
+  };
   tidy(folder: string): string {
     return tidy(folder, this.library?.homeDir ?? '');
   }

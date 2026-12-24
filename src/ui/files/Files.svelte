@@ -73,7 +73,7 @@
   {:else if place.projectId === null}
     <Nothing icon={FolderEmpty} title="No files yet" text="Claude puts temporary work here: scripts, pictures, drafts, and what its commands print. It shows up by itself." />
   {:else if place.sessionId === null}
-    <Nothing icon={FolderEmpty} title="No files for this project" text="Claude has not put anything aside while working on it, or the system has emptied the temp folder since.">
+    <Nothing icon={FolderEmpty} title="No files for this project" text="Claude has not put anything aside while working on it, or it has been deleted since.">
       <button class="button" onclick={up}>Show all projects</button>
     </Nothing>
   {:else}

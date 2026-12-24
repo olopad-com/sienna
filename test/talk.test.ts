@@ -120,7 +120,7 @@ test('steps in words', () => {
 });
 
 test('finds a file of the conversation by its path', () => {
-  const file = (path: string, name: string): ScratchFile => ({ kind: 'file', projectId: 'p', sessionId: 'one-id', area: 'scratchpad', file: name, path, bytes: 1, modified: 1, look: 'text', title: null, bundle: null, link: null });
+  const file = (path: string, name: string): ScratchFile => ({ kind: 'file', projectId: 'p', sessionId: 'one-id', area: 'scratchpad', file: name, path, bytes: 1, modified: 1, goes: null, look: 'text', title: null, bundle: null, link: null });
   const plan = file('/private/tmp/claude/p/one-id/scratchpad/a/plan.md', 'a/plan.md');
   const find = fileFinder([plan], 'one-id');
   assert.equal(find(plan.path), plan);

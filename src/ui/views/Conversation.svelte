@@ -24,7 +24,7 @@
   import { readingKeys } from '../reading-keys.ts';
   import { store } from '../store.svelte.ts';
   import { endsWaiting, fileFinder, fromTo, keepSame, piecesOf, spokeAt, type Picture, type Piece } from '../talk.ts';
-  import { baseName, fullDate } from '../words.ts';
+  import { baseName, expires, fullDate, isSoon } from '../words.ts';
 
   /** Read at once, and how many of those parts stay at the same time. */
   const PAGE = 80;
@@ -413,6 +413,7 @@
       {#if conversation}
         <span title="Last used {fullDate(conversation.modified)}">{fromTo(conversation.started, conversation.modified)}</span>
         {#if width >= WIDE}<span>{formatBytes(conversation.bytes)}</span>{/if}
+        {#if conversation.goes !== null && !running && (width >= WIDE || isSoon(conversation.goes))}<span class={{ soon: isSoon(conversation.goes) }} title="Claude Code deletes it with its files, unless someone goes on with it">Expires {expires(conversation.goes)}</span>{/if}
         {#if said && !(listed && (width >= 700 || width < 560))}<span>{count(said, 'message')} from you</span>{/if}
       {/if}
     {/snippet}
@@ -485,6 +486,7 @@
   .loading { padding: 18px 40px; display: grid; gap: 18px; align-content: start; }
 
   @container (min-width: 1000px) { .listed { grid-template-columns: minmax(0, 1fr) 12px 282px; } aside { width: 260px; } .listed .new { left: calc(50% - 147px); } }
+  .soon { color: var(--warn); font-weight: 600; }
   .narrow, .tight, .less { display: none; }
   .unread { visibility: hidden; }
   @container (max-width: 900px) { .more { display: none; } .less { display: inline; } }
