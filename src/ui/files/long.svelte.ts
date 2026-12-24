@@ -194,6 +194,15 @@ export class Long<R extends LongRow> {
     else if (bottom > this.#node.scrollTop + seen) this.#node.scrollTop = bottom - seen + 8;
     this.#read();
   }
+  /** With the first and the last one comes what stands above and below them: no key leads there. */
+  #edge(key: string): void {
+    const [node, row] = [this.#node, this.#rowOf.get(key)];
+    if (!node || row === undefined) return;
+    const [top, bottom] = [this.#tops[row] ?? 0, this.#tops[row + 1] ?? 0];
+    if (key === this.#stops[0] && bottom <= node.clientHeight) node.scrollTop = 0;
+    else if (key === this.#stops.at(-1)) node.scrollTop = Math.max(node.scrollTop, Math.min(node.scrollHeight - node.clientHeight, top - 8));
+    this.#read();
+  }
   /** What is open beside it comes into sight, now or when the list is there. */
   seek(key: string): void {
     untrack(() => {
@@ -211,6 +220,7 @@ export class Long<R extends LongRow> {
   async go(key: string): Promise<void> {
     [this.#now.spot.used, this.#now.spot.sought] = [key, ''];
     this.reveal(key);
+    this.#edge(key);
     await tick();
     this.#focus(key);
     // In a low window the page around the list scrolls too. Only a key may move it, not a new look at the disk.

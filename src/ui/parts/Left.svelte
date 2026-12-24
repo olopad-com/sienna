@@ -8,7 +8,7 @@
   import { baseName } from '../words.ts';
 
   /** What a conversation left in its scratchpad: its pictures at a glance, the rest by name. */
-  let { files, projectId, sessionId }: { files: ScratchFile[]; projectId: string; sessionId: string } = $props();
+  let { files, all, projectId, sessionId }: { files: ScratchFile[]; /** How many there are where the last button leads. */ all: number; projectId: string; sessionId: string } = $props();
   const WIDTH = 92;
   const GAP = 8;
   let width = $state(0);
@@ -34,7 +34,7 @@
       {const kind = $derived(fileKind(one))}
       <button class="chip k-{kind.tone}" title="{one.file}, {kind.word}" onclick={() => store.open(viewOf(one))}><span class="tone"><kind.icon size={16} /></span><span class="one-line">{one.title ?? baseName(one.file)}</span></button>
     {/each}
-    <button class="chip all" onclick={() => browse('folders')}><Files size={16} />{files.length === 1 ? 'Show in its folder' : `All ${count(files.length, 'file')}`}</button>
+    <button class="chip all" onclick={() => browse('folders')}><Files size={16} />{all === 1 ? 'Show in its folder' : `All ${count(all, 'file')}`}</button>
   </div>
 </section>
 

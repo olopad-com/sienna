@@ -33,6 +33,15 @@ export function weigh(files: { file: string; area: Area; look: FileLook; bytes: 
   return [...sums].filter(([, bytes]) => bytes > 0).map(([sort, bytes]) => ({ sort, bytes })).sort((a, b) => b.bytes - a.bytes);
 }
 
+/** How many files these are. A folder of downloaded packages is one of them here, and counts for all that are in it. */
+export const countFiles = (files: { bundle: { files: number } | null }[]): number => files.reduce((sum, one) => sum + (one.bundle?.files ?? 1), 0);
+
+export interface Measured {
+  files: number;
+  bytes: number;
+}
+export const measure = (files: { bytes: number; bundle: { files: number } | null }[]): Measured => ({ files: countFiles(files), bytes: files.reduce((sum, one) => sum + one.bytes, 0) });
+
 /** How many files of each sort there are. Folders of packages are no files. */
 export function countSorts(files: { file: string; area: Area; look: FileLook; bundle: unknown }[]): Record<FileSort, number> {
   const sorts: Record<FileSort, number> = { media: 0, code: 0, log: 0, data: 0, document: 0, other: 0 };

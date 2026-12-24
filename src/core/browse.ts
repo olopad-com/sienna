@@ -8,7 +8,7 @@ import path from 'node:path';
 import { isDependencyFolder, lastUsed, lookOf } from './files.ts';
 import { imageSize, type Size } from './image-size.ts';
 import { isSecret } from '../shared/secrets.ts';
-import { countSorts, sortOf, weigh, type Weight } from '../shared/sorts.ts';
+import { countFiles, countSorts, sortOf, weigh, type Weight } from '../shared/sorts.ts';
 import type { ClaudeLibrary, Found } from './library.ts';
 import { allowed, isInside } from './paths.ts';
 import type { Area, Below, FileFilter, FileRef, Folder, FolderRow, Place, ScratchFile } from './types.ts';
@@ -46,12 +46,12 @@ export class Browser {
     const { files, counted } = await this.#under(place);
     if (what === 'media') {
       const found = files.filter((one) => MEDIA.has(one.look) && one.bytes > 0);
-      return { files: this.#library.dated(await this.#measure(found.slice(0, MOST))), total: found.length, sorts: countSorts(found), titles: this.#titles(found), counted };
+      return { files: this.#library.dated(await this.#measure(found.slice(0, MOST))), total: found.length, packages: 0, sorts: countSorts(found), titles: this.#titles(found), counted };
     }
     const words = contains.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const named = files.filter((one) => !one.bundle && (!words.length || ((name) => words.every((word) => name.includes(word)))(`${one.file} ${one.title ?? ''}`.toLowerCase())));
     const found = only ? named.filter((one) => sortOf(one) === only) : named;
-    return { files: this.#library.dated(found.slice(0, MOST)), total: found.length, sorts: countSorts(named), titles: this.#titles(found), counted };
+    return { files: this.#library.dated(found.slice(0, MOST)), total: found.length, packages: countFiles(files.filter((one) => one.bundle)), sorts: countSorts(named), titles: this.#titles(found), counted };
   }
 
   #titles(files: Found[]): Below['titles'] {
@@ -195,16 +195,15 @@ export class Browser {
 
   /** `few`: those of them that say when the first one goes, where that is known. */
   #sum(files: Found[], goesOf = this.#library.goesOf(), few = files): Pick<FolderRow, 'files' | 'bytes' | 'modified' | 'goes' | 'pictures'> {
-    let [bytes, modified, count] = [0, 0, 0];
+    let [bytes, modified] = [0, 0];
     const pictures: Found[] = [];
     for (const one of files) {
       bytes += one.bytes;
-      count += one.bundle?.files ?? 1;
       if (one.modified > modified) modified = one.modified;
       if (one.look === 'image' && one.bytes > 0) pictures.push(one);
     }
     const newest = pictures.sort((a, b) => b.modified - a.modified).slice(0, PICTURES);
-    return { files: count, bytes, modified, goes: this.#library.firstOf(few, goesOf), pictures: newest.map((one) => ({ path: one.path, modified: one.modified })) };
+    return { files: countFiles(files), bytes, modified, goes: this.#library.firstOf(few, goesOf), pictures: newest.map((one) => ({ path: one.path, modified: one.modified })) };
   }
 
   #read(ref: FileRef, full: string): Found | null;

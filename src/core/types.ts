@@ -155,6 +155,8 @@ export interface Below {
   files: ScratchFile[];
   /** How many there are in all. */
   total: number;
+  /** How many more there are in folders of downloaded packages, which are not listed. */
+  packages: number;
   /** By sort, whatever the filter for sorts says. */
   sorts: Record<FileSort, number>;
   /** What their conversations are called, by session. One that is gone is not in it. */

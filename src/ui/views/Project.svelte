@@ -22,9 +22,13 @@
   const lost = $derived(project?.folderState === 'missing');
   const { library } = $derived(store);
   const suggestion = $derived(lost && project?.conversations ? service.suggest(projectId).then((list) => list[0]) : null);
+  /** All its files, as the menu and the file browser count them: also what commands printed, and what is in packages. */
+  const all = $derived(store.measured[projectId] ?? null);
+  const size = $derived(all && `${all.files} ${all.bytes}`);
   let kept = $state.raw<Awaited<ReturnType<typeof service.browse>> | null>(null);
   $effect(() => {
-    void [store.round, project?.files, project?.scratchpadBytes];
+    // Sorts and pictures go on together with the number above them, also during a search.
+    void [store.round, size];
     let gone = false;
     void service.browse(projectId).then((found) => !gone && (kept = found), () => undefined);
     return () => (gone = true);
@@ -88,7 +92,7 @@
     {#snippet meta()}<span class="path">{project.folder ? store.tidy(project.folder) : `Filed as ${project.id}`}</span>{/snippet}
     {#if !project.running.length && !project.sharedWith.length}
       <button class="button quiet icon" title="Remove everything Claude keeps for this project" aria-label="Remove everything Claude keeps for this project" onclick={() => (store.question = {
-        title: `Remove everything about ${name}?`, text: `${count(project.notes, 'note')}, ${count(project.conversations, 'conversation')} and ${count(project.files ?? 0, 'scratchpad file')}. The project folder itself is not touched. You can bring them back under Changes.`,
+        title: `Remove everything about ${name}?`, text: `${count(project.notes, 'note')}, ${count(project.conversations, 'conversation')} and ${all ? count(all.files, 'file') : 'its files'}. The project folder itself is not touched. You can bring them back under Changes.`,
         yes: 'Remove everything', doing: 'Removing', run: () => store.remove(projectId, 'project') })}><Trash size={18} /></button>
     {/if}
   </Head>
@@ -125,9 +129,8 @@
       {@render part({ ...noteKind('project'), icon: Notes }, count(project.notes, 'memory note'), project.noteBytes, 'Read at the start of every session. They stay until you or Claude remove them.', project.notes ? () => notes() : null, 'Show notes',
         types.map((one) => ({ ...one, open: () => notes(one.type) })))}
       {@render part(TALK, count(project.conversations, 'conversation'), project.conversationBytes, fates.talks, project.conversations ? conversations : null, 'Show conversations', [])}
-      {const files = $derived(kept?.filesTotal ?? project.files)}
-      {@render part(SORT_KINDS.media, files === null ? 'Files' : count(files, 'file'), kept?.filesTotal ? kept.bytes : project.scratchpadBytes,
-        fates.files, files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
+      {@render part(SORT_KINDS.media, all ? count(all.files, 'file') : 'Files', all?.bytes ?? null,
+        fates.files, all?.files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
         sorts.map((one) => ({ ...one, open: () => store.browse(one.sort === 'media' ? { place, show: 'gallery', only: null } : { place, show: 'latest', only: one.sort }) })))}
     </div>
     {#if pictures.length}

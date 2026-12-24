@@ -6,7 +6,7 @@ import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
 import { expires } from '../../src/ui/words.ts';
-import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
+import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, slow, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -273,9 +273,32 @@ export const fileScenarios: Scenario[] = [
       const line = files(o).getByRole('row').filter({ hasText: 'tide-clock' });
       await line.getByText(many, { exact: true }).waitFor({ state: 'attached' });
       assert.equal((await line.locator('.size').textContent())?.trim(), size);
+      // The menu beside it says so as well, and the question before all of them go.
+      await until(`the menu says ${many}`, async () => (await nav(o, /tide-clock/).textContent())?.trim().endsWith(many.split(' ')[0]!) ?? false);
+      await nav(o, /^Everything/).click();
+      await nav(o, /tide-clock/).click();
+      await button(o, 'Remove everything Claude keeps for this project').click();
+      await o.page.getByRole('dialog').getByText(` and ${many}. The project folder`).waitFor();
+      await o.page.keyboard.press('Escape');
+      // From its first moment, also before all of them were asked for.
+      await nav(o, /harbour-map/).click();
+      await heading(o, 'harbour-map').waitFor();
+      await slow(o, 1500, 'browse');
+      await nav(o, /tide-clock/).click();
+      await heading(o, 'tide-clock').waitFor();
+      assert.deepEqual(await told(), [many, size]);
     };
     await nav(o, /tide-clock/).click();
     await same(/^\d\d files$/);
+    // So does the page of a conversation, and its button leads to them.
+    const talk = 'Fix the spring tide drift';
+    await nav(o, /^Conversations/).click();
+    await o.page.getByLabel('Results').getByRole('button', { name: new RegExp(talk) }).click();
+    const all = o.page.getByRole('region', { name: 'Files of this conversation' }).getByRole('button', { name: /^All \d+ files$/ });
+    const many = (await all.textContent())!.trim().replace('All ', '');
+    await all.click();
+    await wayTo(o, 'tide-clock');
+    await files(o).getByRole('row').filter({ hasText: talk }).getByText(many, { exact: true }).waitFor({ state: 'attached' });
     // After a restart, only what Claude Code saved beside the conversations is left.
     const root = path.join(o.sample.temp, (await fsp.readdir(o.sample.temp))[0]!);
     await o.app.close();
@@ -283,6 +306,27 @@ export const fileScenarios: Scenario[] = [
     await o.again();
     await nav(o, /tide-clock/).click();
     await same(/^1 file$/);
+  }, { prepare: async (sample) => {
+    // Seven of them in one folder of downloaded packages.
+    for (let i = 1; i < 7; i++) await fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'check', 'node_modules', 'left-pad', `${i}.js`), 'module.exports = 1;\n');
+  } }],
+  ['the numbers of a project go on during a search', async (o) => {
+    const talk = 'Fix the spring tide drift';
+    const kept = o.page.locator('main .kept h2').last();
+    const says = (what: RegExp): Promise<void> => until(`the page says ${what}`, async () => what.test((await kept.textContent()) ?? ''));
+    await nav(o, /tide-clock/).click();
+    await says(/^40 files/);
+    await search(o).fill('spring tide drift');
+    await o.page.getByText(/^\d+ results?/).waitFor();
+    await o.page.locator('aside button, section button').filter({ hasText: talk }).first().click();
+    await heading(o, talk).waitFor();
+    await withTalk(o, 'Remove');
+    await button(o, 'Remove conversation').click();
+    await heading(o, 'tide-clock').waitFor();
+    await says(/^1 file(?!s)/);
+    assert.equal(await search(o).inputValue(), 'spring tide drift');
+    await button(o, 'Remove everything Claude keeps for this project').click();
+    await o.page.getByRole('dialog').getByText(' and 1 file. The project folder').waitFor();
   }],
   ['the latest files go by sort and by name', async (o) => {
     await nav(o, /^Files/).click();
@@ -290,7 +334,24 @@ export const fileScenarios: Scenario[] = [
     assert.equal(await show(o, 'Latest').getAttribute('aria-pressed'), 'true');
     await row(o, 'Watch the display for an hour').waitFor();
     assert.equal(await row(o, 'phone.svg').count(), 0);
-    await files(o).getByRole('group', { name: 'Which files' }).getByRole('button', { name: /^All/ }).click();
+    const left = files(o).getByText('1 file of downloaded packages is not listed.');
+    assert.equal(await left.count(), 0, 'no log is left out');
+    const all = files(o).getByRole('group', { name: 'Which files' }).getByRole('button', { name: /^All/ });
+    await all.click();
+    await left.waitFor({ state: 'attached' });
+    // The keys reach the edges, with what stands there.
+    const list = files(o).locator('.scroll');
+    const inSight = (one: typeof left): Promise<boolean> => one.evaluate((one) => {
+      const [a, b] = [one.getBoundingClientRect(), one.closest('.scroll')!.getBoundingClientRect()];
+      return a.top >= b.top && a.bottom <= b.bottom + 1;
+    });
+    await list.locator('button[data-row]').first().focus();
+    await o.page.keyboard.press('End');
+    await until('the last words are in sight', () => inSight(left));
+    await o.page.keyboard.press('Home');
+    await until('the first heading is in sight', async () => (await list.evaluate((one) => one.scrollTop)) === 0 && inSight(list.locator('.period').first()));
+    const [listed = 0, there = 0] = (await Promise.all([all, nav(o, /^Files/)].map((one) => one.textContent()))).map((one) => Number(/\d+/.exec(one ?? '')?.[0]));
+    assert.ok(listed > 30 && there === listed + 1, `the menu says ${there}, the list ${listed}`);
     const field = files(o).getByLabel('Name contains');
     await field.fill('hour frames');
     await until('only the frames', async () => (await files(o).locator('button[data-row]').count()) > 5 && (await row(o, 'phone.svg').count()) === 0);

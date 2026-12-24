@@ -14,6 +14,7 @@ const DRIFT = 'Fix the spring tide drift';
 const YEAR = 'Import a year of tide tables';
 const LONG = '44444444-2222-4333-8444-555555555555';
 const SHOP = 'museum-ticket-shop';
+const MOORINGS = 'Map the old moorings from the scan of 1962 and compare them with where the buoys lie today';
 /** Names of every length around the one that just has room beside the buttons. */
 const DRAWN = ['draw-tides.py', 'draw-the-tides.py', 'draw-all-the-tides.py', 'draw-all-of-the-tides.py', 'draw-all-of-the-tides-now.py', 'draw-all-of-the-tides-of-march.py'];
 
@@ -474,6 +475,33 @@ export const moveScenarios: Scenario[] = [
       assert.equal(await cut('Watch the display for an hour'), 0, `${how}: what a command does`);
       if (how === 'Folders') await wayTo(o, DRIFT);
     }
+    // Beside a long title, the name of a project is whole as long as it leaves room for that.
+    await nav(o, /^All projects/).click();
+    await nav(o, /^Files/).click();
+    await show(o, 'Latest').click();
+    for (const by of [...sizes, full / 760, full / 640]) {
+      await zoomed(o, by);
+      const row = files(o).locator('.row').filter({ hasText: MOORINGS }).first();
+      await row.scrollIntoViewIfNeeded();
+      const [project, title] = await row.locator('.where').evaluate((one) => [...one.querySelectorAll('.one-line')].map((name) => [name.clientWidth, name.scrollWidth] as const));
+      assert.ok(project![0] > 40 && project![1] <= project![0] && (title![0] > 60 || (title![0] === 0 && full / by < 700)), `project and title at ${by}: ${String(project)}, ${String(title)}`);
+      // A short title leaves its room to a long name.
+      const room = await row.evaluate((one) => {
+        const twin = one.cloneNode(true) as HTMLElement;
+        const where = twin.querySelector<HTMLElement>('.where')!;
+        const [name, title] = [...where.querySelectorAll<HTMLElement>('.one-line')];
+        [name!.textContent, title!.textContent] = ['museum-ticket-shop-of-the-old-harbour-and-its-lighthouse', 'Fix it'];
+        where.style.setProperty('--title', '6ch');
+        one.after(twin);
+        const text = document.createRange();
+        text.selectNodeContents(title!);
+        const beside = getComputedStyle(where).flexDirection === 'row' && title!.clientWidth > 0;
+        const free = beside && name!.scrollWidth > name!.clientWidth ? where.getBoundingClientRect().right - text.getBoundingClientRect().right : 0;
+        twin.remove();
+        return free;
+      });
+      assert.ok(room > -1 && room < 30, `${room} px are free at ${by} beside a name that is cut`);
+    }
     // In the smallest window at twice the size, the names of the newest files are what is left.
     await zoomed(o, full / 450);
     assert.ok(await files(o).locator('.row .title').first().evaluate((one) => one.clientWidth > 90 && one.getBoundingClientRect().width > 90), 'their names have room');
@@ -482,6 +510,8 @@ export const moveScenarios: Scenario[] = [
     for (const one of [folder, sample.code(SHOP)]) await fsp.mkdir(one, { recursive: true });
     await fsp.writeFile(path.join(folder, 'tickets.md'), '---\nname: tickets\ndescription: Children pay from their sixth birthday on\nmetadata:\n  type: project\n---\n\nThe till knows no other age.\n');
     await fsp.utimes(path.join(folder, 'tickets.md'), new Date('2025-12-28T10:00:00Z'), new Date('2025-12-28T10:00:00Z'));
+    const talks = path.join(sample.configDir, 'projects', folderName(sample.code('harbour-map')));
+    for (const one of await fsp.readdir(talks)) if (one.endsWith('.jsonl')) await fsp.appendFile(path.join(talks, one), `${JSON.stringify({ type: 'custom-title', customTitle: MOORINGS })}\n`);
   } }],
   ['the day a file expires can be read at every width, and moves nothing when it changes', async (o) => {
     await nav(o, /^Files/).click();

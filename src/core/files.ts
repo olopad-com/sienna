@@ -138,7 +138,8 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
       if (entry.modified > modified) modified = entry.modified;
       if (entry.used < used) used = entry.used;
     }
-    bundles.push({ file, path: folder, files: inside.files.length, bytes, modified, used });
+    // Links are not counted anywhere: npm makes one for every command.
+    bundles.push({ file, path: folder, files: inside.files.filter((one) => one.link === null).length, bytes, modified, used });
   }
 
   await visit(root, '');

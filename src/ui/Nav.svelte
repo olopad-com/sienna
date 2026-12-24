@@ -48,7 +48,7 @@
     if (byProject) return byProject[id] ?? 0;
     const one = store.project(id);
     if (!one) return 0;
-    const sizes: Record<ItemKind, number | null> = { note: one.notes, conversation: one.conversations, file: store.lists?.filesBy[id] ?? one.files };
+    const sizes: Record<ItemKind, number | null> = { note: one.notes, conversation: one.conversations, file: store.measured[id]?.files ?? null };
     return kind === 'all' ? one.notes + one.conversations + (sizes.file ?? 0) : sizes[kind];
   };
 </script>

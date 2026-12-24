@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Place, ScratchFile } from '../src/core/types.ts';
 import { behindOf } from '../src/ui/files/behind.ts';
 import { beingWritten, captionOf, exactly, keyOf, lasting, parentOf, sameFiles, sorted, splitName, typeOf, type Column } from '../src/ui/files/names.ts';
-import { weigh } from '../src/shared/sorts.ts';
+import { countFiles, weigh } from '../src/shared/sorts.ts';
 import { fitScale, held, otherScale, zoomed } from '../src/ui/files/zoom.ts';
 
 const file = (over: Partial<ScratchFile>): ScratchFile => ({ kind: 'file', projectId: 'p', sessionId: 's', area: 'scratchpad', file: 'a.log', path: '/tmp/a.log', bytes: 1, modified: 1, look: 'text', title: null, bundle: null, link: null, ...over }) as ScratchFile;
@@ -73,6 +73,10 @@ test('knows whether anything changed', () => {
 test('weighs a folder by sorts, the heaviest first', () => {
   const files = [file({ bytes: 10 }), file({ file: 'b.log', bytes: 5 }), file({ file: 'node_modules', bundle: { files: 9 }, bytes: 99 }), file({ file: 'a.png', look: 'image', bytes: 20 }), file({ file: 'empty.ts', bytes: 0 })];
   assert.deepEqual(weigh(files), [{ sort: 'packages', bytes: 99 }, { sort: 'media', bytes: 20 }, { sort: 'log', bytes: 15 }]);
+});
+
+test('a folder of packages counts for all that are in it', () => {
+  assert.equal(countFiles([file({}), file({ file: 'node_modules', bundle: { files: 9 } }), file({ file: 'check/node_modules', bundle: { files: 0 } })]), 10);
 });
 
 test('a see-through picture lies on what makes it stand out', () => {

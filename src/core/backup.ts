@@ -75,7 +75,7 @@ async function gather(library: ClaudeLibrary, options: BackupOptions): Promise<{
       if (one.includes('\\')) closed.push({ path: path.join(folder, one), part });
       else folders.push({ name: `${prefix}/${one}`, part });
     }
-    if (options.dependencies) for (const bundle of found.bundles) await addFolder(bundle.path, `${prefix}/${bundle.file}`, 'dependencies');
+    if (options.dependencies && part === 'scratchpads') for (const bundle of found.bundles) await addFolder(bundle.path, `${prefix}/${bundle.file}`, 'dependencies');
     return total;
   };
 
@@ -84,6 +84,7 @@ async function gather(library: ClaudeLibrary, options: BackupOptions): Promise<{
     const real = await fsp.realpath(link).catch(() => null);
     const stat = real && (await fsp.stat(real));
     if (!real || !stat || isSecret(real) || !(await mayLeadTo(library, real))) return false;
+    // Its packages stay where they are: what is asked for are those in the scratchpads.
     if (stat.isDirectory()) await addFolder(real, name, 'personal', { bundle: true });
     else if (stat.isFile()) files.push({ name, path: real, bytes: stat.size, mode: stat.mode, part: 'personal' });
     return true;
@@ -135,7 +136,10 @@ async function gather(library: ClaudeLibrary, options: BackupOptions): Promise<{
 export async function backupSizes(library: ClaudeLibrary, options: BackupOptions): Promise<BackupSizes> {
   const zero = () => ({ files: 0, bytes: 0 });
   const sizes: BackupSizes = { notes: zero(), conversations: zero(), scratchpads: zero(), dependencies: zero(), personal: zero() };
+  const seen = new Set<string>();
   for (const file of (await gather(library, { ...options, scratchpads: false, dependencies: false })).files) {
+    // What two projects need is saved once.
+    if (seen.size === seen.add(`${file.name}\0${file.path}`).size) continue;
     sizes[file.part].files++;
     sizes[file.part].bytes += file.bytes;
   }

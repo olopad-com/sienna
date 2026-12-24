@@ -44,6 +44,7 @@
   let known = $state.raw<Pick<Transcript, 'conversation' | 'total'> | null>(null);
   let asks = $state.raw<Ask[]>([]);
   let files = $state.raw<ScratchFile[]>([]);
+  let allFiles = $state(0);
   let error = $state.raw<Error | null>(null);
   let busy = $state(false);
   /** Something was said since, further down. */
@@ -290,7 +291,8 @@
     const [found, left] = await Promise.all([service.asks(projectId, sessionId), service.sessionFiles(projectId, sessionId)]);
     if (mine !== asking) return;
     if (JSON.stringify(found) !== JSON.stringify(asks)) asks = found;
-    if (JSON.stringify(left) !== JSON.stringify(files)) files = left;
+    if (JSON.stringify(left.files) !== JSON.stringify(files)) files = left.files;
+    allFiles = left.all;
   }
   /** Reads what was said since, once at a time: the older of two answers could come last. Whoever asks meanwhile, or while something else is being read, is not forgotten. */
   async function keepUp(how: 'quietly' | 'aloud'): Promise<void> {
@@ -427,7 +429,7 @@
     {#if known && parts.length}
       <article bind:this={page} onscroll={scrolled} {@attach showFound(store.query)} {@attach readingKeys({ start: () => void toStart(), end: () => void toEnd() })}>
         <div class="column">
-          {#if from === 0 && (files.length || above)}<div class="left" style:height={above}>{#if files.length}<Left {files} {projectId} {sessionId} />{/if}</div>{/if}
+          {#if from === 0 && (files.length || above)}<div class="left" style:height={above}>{#if files.length}<Left {files} all={allFiles} {projectId} {sessionId} />{/if}</div>{/if}
           {#if from > 0}<button class="button other" aria-disabled={busy} onclick={() => busy || void more('before')}>Show earlier messages</button>
           {:else if total > PAGE && !listed}<button class="link other" onclick={() => void toEnd()}>Go to the end</button>{/if}
           {#each pieces as piece (piece.key)}

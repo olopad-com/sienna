@@ -513,3 +513,20 @@ test('a conversation whose file became a folder is gone', async (t) => {
   await b.look();
   assert.equal(b.library.conversations(id).length, others.length);
 });
+
+test('a look at the disk leaves standing what was counted meanwhile', async (t) => {
+  const b = await bench(t);
+  const all = () => b.library.projects.map((one) => [one.id, one.files, one.scratchpadBytes]).sort();
+  for (const { id } of b.library.projects) await b.library.files(id);
+  const counted = all();
+  assert.ok(counted.some(([, files]) => Number(files) > 30));
+  for (const wait of [0, 1, 3, 6]) {
+    b.library.forget();
+    await b.library.scan();
+    const ids = b.library.projects.map((one) => one.id);
+    const looking = b.library.scan();
+    if (wait) await new Promise((done) => setTimeout(done, wait));
+    await Promise.all([looking, ...ids.map((id) => b.library.files(id))]);
+    assert.deepEqual(all(), counted, `begun ${wait} ms after it`);
+  }
+});

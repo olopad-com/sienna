@@ -16,6 +16,7 @@ import { copyIds, linkIn, type Change, type Journal } from './journal.ts';
 import { statNow, type ClaudeLibrary } from './library.ts';
 import { anyCase, folderName, isInside, memoryRoot, replaceFolder, SESSION_ID, shortScratchpadName } from './paths.ts';
 import { count } from '../shared/format.ts';
+import { countFiles } from '../shared/sorts.ts';
 import type { CarryPlan, CarryRequest, Note, Outcome, PlanLine, Problem, Project, Report } from './types.ts';
 
 const INDEX = 'MEMORY.md';
@@ -73,7 +74,7 @@ interface Part { notes: Note[]; /** Pictures and the like, kept among the notes.
 
 async function partOf(library: ClaudeLibrary, request: CarryRequest, id: string, newId: string, memoryId: string, rename: Rename): Promise<Part> {
   const [notes, conversations, files] = [library.notes(id), library.conversations(id), library.filesNow(id)];
-  if (request.mode !== 'copy') return { notes, others: 0, conversations: conversations.length, files: files.length, before: 0 };
+  if (request.mode !== 'copy') return { notes, others: 0, conversations: conversations.length, files: countFiles(files), before: 0 };
   const wanted = request.notes ? notes : [];
   const [fresh, talks] = await Promise.all([request.notes ? notesToCopy(library, id, memoryId, rename) : null, request.conversations ? conversationsToCopy(library, id, newId) : null]);
   const coming = wanted.filter((one) => fresh === null || fresh.has(one.file));
@@ -81,7 +82,7 @@ async function partOf(library: ClaudeLibrary, request: CarryRequest, id: string,
   const lacking = talks && request.scratchpads ? await scratchToAdd(library, id, newId, talks.there) : [];
   return {
     notes: coming, others: [...(fresh ?? [])].filter((one) => !names.has(one)).length, conversations: talks?.fresh.size ?? 0,
-    files: request.scratchpads ? files.filter((one) => talks?.fresh.has(one.sessionId)).length + lacking.length : 0,
+    files: request.scratchpads ? countFiles(files.filter((one) => talks?.fresh.has(one.sessionId))) + lacking.reduce((sum, one) => sum + one.files, 0) : 0,
     before: wanted.length - coming.length + (talks?.there.size ?? 0),
   };
 }
@@ -594,15 +595,15 @@ async function conversationsToCopy(library: ClaudeLibrary, oldId: string, newId:
 }
 
 /** Scratchpad files that a copy made earlier lacks, as when they were left out then. What can't be read is not offered again each time. */
-async function scratchToAdd(library: ClaudeLibrary, oldId: string, newId: string, there: Map<string, string>): Promise<{ from: string; to: string; bytes: number; with: string }[]> {
-  const lacking: { from: string; to: string; bytes: number; with: string }[] = [];
+async function scratchToAdd(library: ClaudeLibrary, oldId: string, newId: string, there: Map<string, string>): Promise<{ from: string; to: string; bytes: number; files: number; with: string }[]> {
+  const lacking: Awaited<ReturnType<typeof scratchToAdd>> = [];
   const all = async (folder: string) => walk(folder, { bundle: true }).then(({ files, bundles }) => [...files, ...bundles]);
   for (const [sessionId, copyId] of there) {
     const places = besides(library, newId, copyId);
     for (const [i, folder] of besides(library, oldId, sessionId).entries()) {
       if (i < 2 || folder === places[i] || !(await isFolder(folder))) continue;
       const have = new Set((await all(places[i] as string)).map((one) => one.file));
-      for (const one of await all(folder)) if (!have.has(one.file) && (await canRead(one.path))) lacking.push({ from: one.path, to: path.join(places[i] as string, ...one.file.split('/')), bytes: one.bytes, with: path.join(library.projectFolder(newId), `${copyId}.jsonl`) });
+      for (const one of await all(folder)) if (!have.has(one.file) && (await canRead(one.path))) lacking.push({ from: one.path, to: path.join(places[i] as string, ...one.file.split('/')), bytes: one.bytes, files: 'files' in one ? one.files : 1, with: path.join(library.projectFolder(newId), `${copyId}.jsonl`) });
     }
   }
   return lacking;

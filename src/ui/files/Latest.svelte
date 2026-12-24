@@ -5,7 +5,7 @@
   import SearchX from '@lucide/svelte/icons/search-x';
   import X from '@lucide/svelte/icons/x';
   import type { Folder, ScratchFile } from '../../core/types.ts';
-  import { formatBytes } from '../../shared/format.ts';
+  import { count, formatBytes } from '../../shared/format.ts';
   import { SORTS, type FileSort } from '../../shared/sorts.ts';
   import { service } from '../api.svelte.ts';
   import { fileKind, SORT_KINDS, TALK, type Kind } from '../kinds.ts';
@@ -41,7 +41,7 @@
   const id = $derived(keyOf(place));
   const counted = $derived(folder.counted);
   const contains = $derived(session.contains.trim());
-  const live = new Live(() => (void counted, { key: `all ${id} ${only ?? ''} ${contains}`, every: 6000, get: () => service.below(JSON.parse(id), 'all', { only, contains }) }), (a, b) => a.total === b.total && a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
+  const live = new Live(() => (void counted, { key: `all ${id} ${only ?? ''} ${contains}`, every: 6000, get: () => service.below(JSON.parse(id), 'all', { only, contains }) }), (a, b) => a.total === b.total && a.packages === b.packages && a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
   const files = $derived(live.value?.files ?? []);
   const sorts = $derived(live.value?.sorts);
   const chips = $derived<Chip<FileSort | 'all'>[]>([
@@ -128,7 +128,7 @@
               <span class="words"><span class="title"><Name text={row.name} keep={file.title ? 0 : undefined} />{#if row.real && !beside}<span class="real one-line">{row.real}</span>{/if}</span>{#if beside}<span class={['one-line', 'below', { live: row.live }]}>{row.live ? 'Being written' : place.sessionId === null ? talk(file) : inner(file) || kind.word}</span>{/if}</span>
             </button>
             {#if !beside}
-              <span class="where">
+              <span class="where" style:--title="{talk(file).length}ch">
                 {#if place.projectId === null}<span class="k-folder project"><FolderIcon size={16} /><span class="one-line">{store.name(file.projectId)}</span></span>{/if}
                 {#if place.sessionId === null}<span class="k-talk talk"><TALK.icon size={16} /><span class="one-line">{talk(file)}</span></span>
                 {:else}<span class="one-line">{inner(file)}</span>{/if}
@@ -144,6 +144,7 @@
       {/each}
     </div>
     {#if live.value.total > live.value.files.length}<p class="rest">These are the newest {live.value.files.length.toLocaleString('en')} of {live.value.total.toLocaleString('en')} files. The filters above look through all of them.</p>{/if}
+    {#if live.value.packages && only === null && !contains}<p class="rest">{count(live.value.packages, 'file')} of downloaded packages {live.value.packages === 1 ? 'is' : 'are'} not listed.</p>{/if}
   </div>
 {/if}
 
@@ -182,8 +183,9 @@
   .where, .where > span { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .where { gap: 16px; font-size: 14px; }
   .where > .one-line { display: block; }
-  .where .project { flex: 0 2 auto; }
-  .where .talk { flex: 0 1 auto; }
+  /* The name of a project is short, and stays whole up to there, or as far as a short title leaves room. A long title gives way. */
+  .where .project { flex: 0 1 auto; max-width: max(60%, 100% - 39px - var(--title)); }
+  .where .talk { flex: 1 1 0; }
   .where :global(svg) { flex: none; color: var(--tone); fill: var(--deep); }
   .kind { font-size: 14px; font-weight: 600; }
   .size { text-align: right; white-space: nowrap; }
@@ -200,17 +202,23 @@
   .beside .row > button { gap: 10px; font-weight: 500; }
   .beside .chosen > button { font-weight: 600; }
   .beside .period { left: 8px; }
-  @container (max-width: 960px) { .row { --cols: minmax(0, 1fr) var(--where) 84px 112px; } .kind, .long, .real { display: none; } .short { display: inline; } .where { flex-direction: column; align-items: stretch; gap: 0; line-height: 19px; } .scroll:not(.beside) { padding-left: 8px; } }
+  /* The title below the project has more room than beside it. */
+  @container (max-width: 1200px) { .where { flex-direction: column; align-items: stretch; gap: 0; line-height: 19px; } .where .project { max-width: none; } .where .talk { flex: none; } }
+  @container (max-width: 960px) { .row { --cols: minmax(0, 1fr) var(--where) 84px 112px; } .kind, .long, .real { display: none; } .short { display: inline; } .scroll:not(.beside) { padding-left: 8px; } }
   /* As narrow as a page: where it is goes under the name. */
   @container (max-width: 620px) {
     .tools:not(.beside) { flex-direction: column; align-items: stretch; gap: 8px; }
     .tools:not(.beside) .field { width: auto; }
     .scroll:not(.beside) .row { --cols: minmax(0, 1fr) 112px; grid-template-rows: 20px 18px; align-content: center; }
     .scroll:not(.beside) .row > button { grid-area: 1 / 1 / 3 / 2; }
-    .scroll:not(.beside) .row:has(.where .one-line:not(:empty)) .words { align-self: flex-start; margin-top: 2px; }
-    .where { grid-area: 2 / 1; flex-direction: row; gap: 10px; margin-left: 54px; }
+    .scroll:not(.beside) .row:has(.where .one-line:not(:empty)) .words { align-self: flex-start; margin-top: -1px; }
+    .where { grid-area: 2 / 1; align-self: start; margin-top: -3px; flex-direction: row; gap: 10px; margin-left: 54px; }
+    .where .project { max-width: max(60%, 100% - 33px - var(--title)); }
+    .where .talk { flex: 1 1 0; }
     .changed { grid-area: 1 / 2 / 3 / 3; }
     .size { display: none; }
   }
+  /* Where only a few letters of the title would be left, the project has the line to itself. */
+  @container (max-width: 500px) { .where .project { max-width: none; } .project + .talk { display: none; } }
   @container (max-width: 330px) { .scroll:not(.beside) .row { --cols: minmax(0, 1fr); } .changed { display: none; } }
 </style>

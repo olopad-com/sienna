@@ -8,6 +8,7 @@ import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.t
 import { pickFolder, suggestFolders } from './find-folder.ts';
 import { allowed, anyCase, findLocations, folderName, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
 import { asksIn, emptyIndex, MARK, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
+import { countFiles } from '../shared/sorts.ts';
 import type { Area, Ask, Conversation, Expiry, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
 
 interface StoredTranscript {
@@ -134,6 +135,7 @@ export class ClaudeLibrary {
       }
     }
     for (const session of running) ownerOf(session, projects)?.running.push(session);
+    for (const project of projects) this.#fill(project);
     this.#projects = projects.sort((a, b) => b.lastUsed - a.lastUsed || a.name.localeCompare(b.name));
 
     const tempRoot = this.at.tempRoots[0] ?? '';
@@ -247,7 +249,6 @@ export class ClaudeLibrary {
 
     const written = [this.#written.get(id), ...transcripts.flatMap((one) => one.index.folders.map(oneDrive)), ...known].filter((one) => one !== undefined);
     const working = await pickFolder(id, written);
-    const measured = this.#measuredFor(id);
     return {
       id,
       name: working ? path.basename(working) || working : this.#shortName(id),
@@ -255,10 +256,10 @@ export class ClaudeLibrary {
       folderState: working ? ((await isFolder(working)) ? 'present' : 'missing') : 'unknown',
       notes: notes.length,
       conversations: transcripts.length,
-      files: measured && measured.length,
+      files: null,
       noteBytes: notes.reduce((sum, note) => sum + note.bytes, 0),
       conversationBytes: transcripts.reduce((sum, one) => sum + one.bytes, 0),
-      scratchpadBytes: measured && measured.reduce((sum, file) => sum + file.bytes, 0),
+      scratchpadBytes: null,
       lastUsed: Math.max(0, ...transcripts.map((one) => one.modified), ...(link ? [] : notes.map((note) => note.modified))),
       running: [],
       memoryLink: link && { target: link.target, broken: link.broken, projectId: this.#ownerOfMemory(link.target) },
@@ -485,10 +486,7 @@ export class ClaudeLibrary {
     const now = Date.now();
     this.#scratch.set(projectId, { until: now + Math.max(MEASURE_AGAIN_AFTER, (now - started) * 100), files });
     const project = this.#projects.find((one) => one.id === projectId);
-    if (project) {
-      project.files = files.length;
-      project.scratchpadBytes = files.reduce((sum, file) => sum + file.bytes, 0);
-    }
+    if (project) this.#fill(project);
     return files;
   }
 
@@ -529,23 +527,28 @@ export class ClaudeLibrary {
     }
     const changes = this.#changes;
     const files: Found[] = [];
-    for (const sessionId of await this.sessionIds(projectId)) {
-      for (const area of ['output', 'results'] as const) {
-        for (const folder of this.places(projectId, sessionId, area)) {
-          for (const one of (await walk(folder)).files) {
-            // The output of an agent is a link to its transcript.
-            const leads = one.link === null || allowed(one.path, [this.at.projectsDir, ...this.at.tempRoots]) !== null;
-            const stat = one.link !== null && leads ? fs.statSync(one.path, { throwIfNoEntry: false }) : null;
-            if (one.link !== null && !stat?.isFile()) continue;
-            files.push({
-              kind: 'file', projectId, sessionId, area, file: one.file, path: one.path, bytes: stat ? stat.size : one.bytes, modified: stat ? stat.mtimeMs : one.modified, used: one.used,
-              look: lookOf(one.file), title: this.titleOf(projectId, sessionId, area, one.file), bundle: null, link: null,
-            });
-          }
+    for (const sessionId of await this.sessionIds(projectId)) for (const one of await this.besideOf(projectId, sessionId)) files.push(one);
+    if (changes === this.#changes) this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
+    return files;
+  }
+
+  /** The same of one session. */
+  async besideOf(projectId: string, sessionId: string): Promise<Found[]> {
+    const files: Found[] = [];
+    for (const area of ['output', 'results'] as const) {
+      for (const folder of this.places(projectId, sessionId, area)) {
+        for (const one of (await walk(folder)).files) {
+          // The output of an agent is a link to its transcript.
+          const leads = one.link === null || allowed(one.path, [this.at.projectsDir, ...this.at.tempRoots]) !== null;
+          const stat = one.link !== null && leads ? fs.statSync(one.path, { throwIfNoEntry: false }) : null;
+          if (one.link !== null && !stat?.isFile()) continue;
+          files.push({
+            kind: 'file', projectId, sessionId, area, file: one.file, path: one.path, bytes: stat ? stat.size : one.bytes, modified: stat ? stat.mtimeMs : one.modified, used: one.used,
+            look: lookOf(one.file), title: this.titleOf(projectId, sessionId, area, one.file), bundle: null, link: null,
+          });
         }
       }
     }
-    if (changes === this.#changes) this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
     return files;
   }
 
@@ -594,8 +597,10 @@ export class ClaudeLibrary {
     return first;
   }
 
-  #measuredFor(id: string): Found[] | null {
-    return this.#scratch.get(id)?.files ?? null;
+  /** Says how much was counted. A look at the disk and a count can overlap, so whichever ends later does this. */
+  #fill(project: Project): void {
+    const files = this.#scratch.get(project.id)?.files;
+    if (files) [project.files, project.scratchpadBytes] = [countFiles(files), files.reduce((sum, file) => sum + file.bytes, 0)];
   }
 
   /** Call after a change, so that the next look reads the disk again. */

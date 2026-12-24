@@ -15,7 +15,7 @@ import { listChanges, recover, undoChange } from '../core/undo.ts';
 import { toMarkdown } from '../core/transcript.ts';
 import type { Progress, Recovered } from '../core/types.ts';
 import type { Answer, Events, Left, Service } from '../shared/api.ts';
-import { countSorts } from '../shared/sorts.ts';
+import { countFiles, countSorts, measure, type Measured } from '../shared/sorts.ts';
 
 const MOST_FILES = 3000;
 /** The list of everything shows no more of one kind. */
@@ -84,6 +84,13 @@ const prepare = (aloud = true): Promise<void> => {
     }));
 };
 
+/** How much every project has, as far as it is counted. `open`: the one that is looked at. */
+const measureAll = async (open?: string): Promise<Record<string, Measured>> => {
+  const found: Record<string, Measured> = {};
+  for (const { id, files } of library.projects) if (files !== null) found[id] = measure([...library.filesNow(id), ...(await library.beside(id, id !== open))]);
+  return found;
+};
+
 const api: Service = {
   async scan(back) {
     await ready;
@@ -104,8 +111,7 @@ const api: Service = {
       if (!whole) await read;
     }
     const mine = async (id: string): Promise<Found[]> => [...library.filesNow(id), ...(await library.beside(id, id !== projectId))];
-    const filesBy: Record<string, number> = {};
-    for (const { id, files } of library.projects) if (files !== null) filesBy[id] = (await mine(id)).length;
+    const measured = await measureAll(projectId);
     const files = (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified);
     const counted = ids.every((id) => library.project(id).files !== null);
     const pictures = files.filter(isPicture);
@@ -116,9 +122,13 @@ const api: Service = {
     return {
       // A project's own list of notes comes first; thirty of them in a row would hide everything else.
       notes: library.notes(projectId).toSorted((a, b) => (Number(b.type === 'index') - Number(a.type === 'index')) * (projectId === undefined ? -1 : 1) || b.modified - a.modified),
-      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? files.length : null, bytes: files.reduce((sum, one) => sum + one.bytes, 0), sorts: countSorts(files), projects: [...library.projects], filesBy,
+      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? countFiles(files) : null, sorts: countSorts(files), projects: [...library.projects], measured,
       goes: library.firstOf(few, goesOf), goWith: { talk: few.some((one) => going.has(one.sessionId)), alone: few.some((one) => one.area === 'results' && goesOf(one) !== null) }, temp: library.at.tempRoots.filter((root) => few.some((one) => isInside(one.path, root))),
     };
+  },
+  async measured(projectId) {
+    for (const { id } of library.projects) await library.files(id);
+    return measureAll(projectId);
   },
   search(text, projectId) {
     void prepare();
@@ -149,7 +159,10 @@ const api: Service = {
     }
     return mayRead(file) ? follow(file.path, known, only) : { state: 'new' };
   },
-  sessionFiles: async (projectId, sessionId) => library.dated(await library.filesOf(projectId, sessionId)),
+  async sessionFiles(projectId, sessionId) {
+    const files = await library.filesOf(projectId, sessionId);
+    return { files: library.dated(files), all: countFiles([...files, ...(await library.besideOf(projectId, sessionId))]) };
+  },
   suggest: (projectId) => library.suggest(projectId),
   planCarry: (request) => planCarry(library, request),
   carry: (request) => alone(() => changed(() => carry(library, journal, request, report))),

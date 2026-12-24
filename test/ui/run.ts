@@ -452,7 +452,35 @@ const scenarios: Scenario[] = [
   ['explains itself when Claude Code has never been used', async (o) => {
     await heading(o, /hasn’t kept anything/).waitFor();
     await button(o, 'Restore a backup').waitFor();
+    // The first project opens as soon as there is one.
+    const memory = path.join(data(o, 'postcards'), 'memory');
+    await fsp.mkdir(memory, { recursive: true });
+    await fsp.writeFile(path.join(memory, 'stamps.md'), '---\nname: stamps\ndescription: Buy them in the village\n---\n\nThe kiosk by the pier.\n');
+    await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await heading(o, 'postcards').waitFor();
   }, { prepare: (sample) => fsp.rm(path.join(sample.configDir, 'projects'), { recursive: true }) }],
+  ['a start that fails says why, and goes on when it can', async (o) => {
+    await heading(o, 'tide-clock').waitFor();
+    await o.app.evaluate(({ ipcMain }) => {
+      const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };
+      const answer = all.get('service')!;
+      let failed = false;
+      all.set('service', async (event, method, args) => {
+        if (method !== 'scan' || failed) return answer(event, method, args);
+        failed = true;
+        return { ok: false, error: 'The disk is asleep.' };
+      });
+    });
+    await o.page.reload();
+    await heading(o, /can’t read Claude Code’s files/).waitFor();
+    await o.page.getByText('The disk is asleep.').waitFor();
+    await button(o, 'Try again').click();
+    await heading(o, 'tide-clock').waitFor();
+    // From then on it notices what is new, as after any other start.
+    await fsp.writeFile(path.join(data(o, 'postcards'), 'memory', 'stamps.md'), '---\nname: stamps\ndescription: Buy them in the village\n---\n\nThe kiosk by the pier.\n');
+    await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await nav(o, /^postcards 4/).waitFor();
+  }],
   ['nothing sticks out in the smallest window', async (o) => {
     const fits = async (where: string): Promise<void> => {
       await o.page.waitForTimeout(120);

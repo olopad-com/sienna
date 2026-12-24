@@ -212,6 +212,39 @@ test('choices change what is stored', async (t) => {
   assert.deepEqual(slim.manifest.personal, []);
 });
 
+test('a backup saves as many files as it announced', async (t) => {
+  const b = await bench(t);
+  // Filed under two projects, with what is needed to resume it; and a skill that is a link, with packages of its own.
+  const [from, to] = [b.data(b.code('tide-clock')), b.data(b.code('harbour-map'))];
+  const talk = (await fsp.readdir(from)).find((one) => one.endsWith('.jsonl'))!;
+  await fsp.copyFile(path.join(from, talk), path.join(to, talk));
+  const history = path.join(b.configDir, 'file-history', path.basename(talk, '.jsonl'));
+  await fsp.mkdir(history, { recursive: true });
+  for (const one of ['a@v1', 'b@v1']) await fsp.writeFile(path.join(history, one), 'as it was');
+  const skill = path.join(b.home, '.agents', 'skills', 'tides');
+  await fsp.mkdir(path.join(skill, 'node_modules', 'left-pad'), { recursive: true });
+  for (const one of ['SKILL.md', path.join('node_modules', 'left-pad', 'index.js'), path.join('node_modules', 'left-pad', 'package.json')]) await fsp.writeFile(path.join(skill, one), 'x');
+  await fsp.mkdir(path.join(b.configDir, 'skills'), { recursive: true });
+  await fsp.symlink(skill, path.join(b.configDir, 'skills', 'tides'), 'junction');
+  // npm makes a link for every command. It is kept as one, and is no file.
+  const packages = path.join(b.library.conversations(folderName(b.code('tide-clock'))).find((one) => one.scratchpad)!.scratchpad!, 'check', 'node_modules');
+  await fsp.mkdir(path.join(packages, '.bin'));
+  await fsp.symlink(path.join(packages, 'left-pad'), path.join(packages, '.bin', 'left-pad'), 'junction');
+  await b.look();
+
+  const sizes = await backupSizes(b.library, everything);
+  assert.ok(sizes.dependencies.files > 0);
+  for (const dependencies of [true, false]) {
+    for (const personal of [true, false]) {
+      const announced = Object.entries(sizes).reduce((sum, [part, one]) => sum + ((part === 'dependencies' && !dependencies) || (part === 'personal' && !personal) ? 0 : one.files), 0);
+      const file = path.join(path.dirname(b.root), 'as-announced.sienna');
+      const { detail } = await backup(b.library, { ...everything, dependencies, personal }, file, 'test');
+      assert.equal(Number(/^\d+/.exec(detail)?.[0]), announced, `packages ${dependencies}, own ${personal}`);
+      assert.deepEqual((await entries(file)).filter((one) => one.startsWith('personal/skills/')), personal ? ['personal/skills/tides/SKILL.md'] : []);
+    }
+  }
+});
+
 const forged = async (b: Bench, names: string[], manifest: object): Promise<string> => {
   const zip = new yazl.ZipFile();
   zip.addBuffer(Buffer.from(JSON.stringify(manifest)), 'manifest.json');

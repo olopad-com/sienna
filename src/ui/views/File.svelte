@@ -112,7 +112,7 @@
   let beside = $state.raw<ScratchFile[]>([]);
   $effect(() => {
     void store.looks;
-    if (formatted) void service.sessionFiles(projectId, sessionId).then((found) => (beside = found), () => undefined);
+    if (formatted) void service.sessionFiles(projectId, sessionId).then(({ files }) => (beside = files), () => undefined);
   });
   const neighbour = $derived(neighbourFinder(beside, sessionId, folderOf(file?.path ?? '')));
   /** While its text is open, the reader hears of changes first. */

@@ -4,7 +4,7 @@ import type {
 } from '../core/types.ts';
 
 import type { From, Known } from '../core/read-text.ts';
-import type { FileSort, Weight } from './sorts.ts';
+import type { FileSort, Measured, Weight } from './sorts.ts';
 
 /** How many messages past the end of a part the answers to its last steps are looked for. */
 export const LOOK_AHEAD = 400;
@@ -18,7 +18,9 @@ export interface ServiceApi {
   /** Changes that were cut off and have been put back, or not. Each is told once. */
   recovered(): Recovered[];
   /** Everything kept for one project, or for all of them. Counting scratchpad files can take seconds; without `count`, `filesTotal` is null until someone asked. */
-  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; filesTotal: number | null; /** Of all these files. */ bytes: number; sorts: Record<FileSort, number>; projects: Project[]; /** The newest pictures, and how many there are. */ pictures: ScratchFile[]; images: number; /** What each conversation left behind, by its id. */ left: Record<string, Left>; /** Files of every project counted so far. */ filesBy: Record<string, number>; /** From when on the first of its files can be deleted by itself; only for one project. */ goes: number | null; /** The temp folders they are in. */ temp: string[]; /** Whether some go with a conversation, and whether some are saved answers that go one by one. */ goWith: { talk: boolean; alone: boolean } };
+  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; filesTotal: number | null; sorts: Record<FileSort, number>; projects: Project[]; /** The newest pictures, and how many there are. */ pictures: ScratchFile[]; images: number; /** What each conversation left behind, by its id. */ left: Record<string, Left>; /** The files of every project counted so far. */ measured: Record<string, Measured>; /** From when on the first of its files can be deleted by itself; only for one project. */ goes: number | null; /** The temp folders they are in. */ temp: string[]; /** Whether some go with a conversation, and whether some are saved answers that go one by one. */ goWith: { talk: boolean; alone: boolean } };
+  /** The same for every project, counted again where that is due: a search and the lists of one project leave the others as they were. */
+  measured(projectId?: string): Record<string, Measured>;
   search(text: string, projectId?: string): SearchResult;
   /** A note: what it says, and the whole file with the lines Claude keeps above it. */
   note(projectId: string, file: string): { note: Note; body: string; source: string };
@@ -36,7 +38,8 @@ export interface ServiceApi {
   text(ref: FileRef, from: From, encoding?: Encoding): TextPart | null;
   /** What happened to it since: asked again and again while it is on screen. */
   follow(ref: FileRef, known: Known, only?: 'look'): Followed;
-  sessionFiles(projectId: string, sessionId: string): ScratchFile[];
+  /** The scratchpad of one conversation, and how many files the file browser has for it: also what its commands printed, and what is in packages. */
+  sessionFiles(projectId: string, sessionId: string): { files: ScratchFile[]; all: number };
   suggest(projectId: string): FolderSuggestion[];
   planCarry(request: CarryRequest): CarryPlan;
   carry(request: CarryRequest): Outcome;

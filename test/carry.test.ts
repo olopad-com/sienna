@@ -378,6 +378,30 @@ test('copy: scratchpad files that were left out the first time can still come', 
   await assert.rejects(copied(b, from, to), /already/);
 });
 
+test('what comes along is counted as everywhere else, with every file of a downloaded package', async (t) => {
+  const b = await bench(t);
+  const [from, to] = [b.code('tide-clock'), b.code('river-clock')];
+  const id = folderName(from);
+  const before = b.library.project(id).files!;
+  const packages = (await b.library.files(id)).find((one) => one.bundle)!;
+  for (const name of ['a', 'b', 'c']) {
+    await fsp.mkdir(path.join(packages.path, name), { recursive: true });
+    await fsp.writeFile(path.join(packages.path, name, 'index.js'), 'module.exports = 1;\n');
+  }
+  await b.look();
+  const files = before + 3;
+  assert.equal(b.library.project(id).files, files);
+  await b.library.scan();
+  assert.equal(b.library.project(id).files, files, 'also when the projects were read again and the files not yet');
+  const said = async (more: Partial<CarryRequest>): Promise<string | undefined> => (await planCarry(b.library, ask(b, from, to, more))).lines.map((one) => one.short ?? '').find((one) => one.includes('scratchpad'));
+  assert.equal(await said({}), `${files} scratchpad files`);
+  assert.equal(await said({ mode: 'copy' }), `${files} scratchpad files`);
+  await copied(b, from, to, { scratchpads: false });
+  assert.equal(await said({ mode: 'copy' }), `${files} scratchpad files`, 'also those that were left out the first time');
+  await copied(b, from, to);
+  assert.equal(b.library.project(folderName(to)).files, files);
+});
+
 test('copy: back again, and after the copy was renamed, nothing is there twice', async (t) => {
   const b = await bench(t);
   const [from, to, renamed] = [b.code('tide-clock'), b.code('river-clock'), b.code('river-clock-2')];

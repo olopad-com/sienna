@@ -61,7 +61,7 @@
       {#if scope.kind !== 'session'}<Check bind:checked={notes} disabled label="Memory notes" detail={sizes ? count(sizes.notes.files, 'file') : 'Always included'}>{#snippet end()}{@render size('notes')}{/snippet}</Check>{/if}
       <Check bind:checked={conversations} disabled={scope.kind === 'session'} label={scope.kind === 'session' ? 'The conversation' : 'Conversations'} detail="With what Claude needs to resume them">{#snippet end()}{@render size('conversations')}{/snippet}</Check>
       <Check bind:checked={scratchpads} label="Scratchpad files" detail={sizes ? count(sizes.scratchpads.files, 'file') : ''}>{#snippet end()}{@render size('scratchpads')}{/snippet}</Check>
-      {#if sizes?.dependencies.files}<Check bind:checked={dependencies} disabled={!scratchpads} label="Downloaded packages in the scratchpad" detail="node_modules and the like, which can be downloaded again">{#snippet end()}{@render size('dependencies')}{/snippet}</Check>{/if}
+      {#if sizes?.dependencies.files}<Check bind:checked={dependencies} disabled={!scratchpads} label="Downloaded packages in the scratchpad" detail="{count(sizes.dependencies.files, 'file')} in node_modules and the like, which can be downloaded again">{#snippet end()}{@render size('dependencies')}{/snippet}</Check>{/if}
       {#if all}<Check bind:checked={personal} label="Your own instructions and settings" detail="CLAUDE.md, settings, skills, agents, commands and prompt history">{#snippet end()}{@render size('personal')}{/snippet}</Check>{/if}
     </div>
     <p class="muted small note">Your Claude login is never included. The file is not encrypted: it holds your conversations as they are, and any keys you put in them or in MCP settings.</p>

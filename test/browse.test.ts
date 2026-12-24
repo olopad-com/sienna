@@ -110,6 +110,8 @@ test('looks through every file by sort and by words in the name', async (t) => {
   assert.ok(weights.some((one) => one.sort === 'packages'));
   assert.deepEqual(weights.map((one) => one.bytes), weights.map((one) => one.bytes).sort((x, y) => y - x));
   assert.equal(browser.file({ ...at, file: 'check/node_modules' }).bundle?.files, 1, 'a folder of packages says how many it holds');
+  const { folders } = await browser.folder({ ...at, sessionId: null });
+  assert.deepEqual([everything.packages, everything.total + everything.packages], [1, folders.find((one) => one.place.sessionId === at.sessionId)?.files], 'what is not listed is counted');
 });
 
 test('shows what is in both scratchpads of a conversation', async (t) => {

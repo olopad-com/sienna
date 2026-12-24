@@ -96,6 +96,8 @@ class Store {
   viewer = $state.raw<{ files: ScratchFile[]; at: number; /** Of their conversations, when the lists of this moment may not have them. */ titles?: Record<string, string> | undefined } | null>(null);
   projectId = $state<string | null>(null);
   lists = $state.raw<Lists | null>(null);
+  /** How much every project has. It stays while the lists change to another one. */
+  measured = $state.raw<Lists['measured']>({});
   results = $state.raw<SearchResult | null>(null);
   /** A conversation that a file has led to, when the lists of this moment may not have it. */
   met = $state.raw<Conversation | null>(null);
@@ -161,17 +163,23 @@ class Store {
       };
     });
     this.info = await host.info();
+    // From the start, also when the first look fails or counting takes long.
+    const again = (back = false): void => void ((this.library || this.broken) && this.refresh(back));
+    window.addEventListener('focus', () => again(true));
+    setInterval(() => document.visibilityState === 'visible' && !this.busy && again(), 20_000);
     this.library = await service.scan();
     void this.#recovered();
     void this.#told();
-    const first = this.lost[0] ?? this.projects[0];
-    if (first) this.view = { at: 'project', projectId: first.id };
+    this.#begin();
     await this.look();
     void host.update().then((found) => (this.update = found), () => undefined);
-    window.addEventListener('focus', () => void this.refresh(true));
-    setInterval(() => document.visibilityState === 'visible' && !this.busy && void this.refresh(), 20_000);
   }
 
+  /** The first page: the project that needs help, or the one used last. Someone new has none until Claude Code is used. */
+  #begin(): void {
+    const first = this.lost[0] ?? this.projects[0];
+    if (first && this.view.at === 'start') this.view = { at: 'project', projectId: first.id };
+  }
   async #recovered(): Promise<void> {
     for (const { title, error } of await service.recovered()) {
       if (error === null) this.say({ text: 'A change was cut off half-way, so everything was put back', detail: title });
@@ -212,6 +220,7 @@ class Store {
       if (JSON.stringify({ ...library, projects: library.projects.map(steady) }) !== JSON.stringify(this.library && { ...this.library, projects: this.library.projects.map(steady) })) {
         this.library = library;
         this.round++;
+        this.#begin();
       }
       this.looks++;
       this.broken = '';
@@ -236,12 +245,19 @@ class Store {
         if (mine !== this.#asked) return false;
         this.results = null;
         this.lists = lists;
+        this.measured = lists.measured;
         if (this.library) this.library = { ...this.library, projects: lists.projects };
         return true;
       };
       // Notes and conversations at once; the scratchpad is counted while they are on screen.
       if (await show(false)) await show(true);
     }
+    if ((query.trim() || projectId) && mine === this.#asked) void this.#measure();
+  }
+  /** The menu names every project, and a page can be open during a search: their numbers go on, whatever the lists are of. */
+  async #measure(): Promise<void> {
+    const measured = await service.measured(this.projectId ?? undefined).catch(() => null);
+    if (measured) this.measured = measured;
   }
 
   project(id: string): Project | undefined {
