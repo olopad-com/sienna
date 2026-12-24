@@ -114,7 +114,10 @@
         if (mine === turn) [shown, going] = [null, 'wrong'];
       },
     );
-    return () => clearTimeout(slow);
+    return () => {
+      clearTimeout(slow);
+      turn++; // Closed before it could be shown, there is nothing left to show it in.
+    };
   });
 
   /* Zooming and moving. Without a lie of its own, the picture fits the window. */

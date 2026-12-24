@@ -51,15 +51,20 @@
   const fates = $derived.by(() => {
     if (!library) return { talks: '', files: '' };
     const { days, desktop, by, paused } = library.expiry;
-    // Where its files are, or will be.
-    const temp = kept?.filesTotal ? library.expiry.temp.filter(({ root }) => kept?.temp.includes(root)) : library.expiry.temp;
+    // Where its files are, or the next ones will be.
+    const temp = library.expiry.temp.filter(({ root }, i) => (kept?.filesTotal ? kept.temp.includes(root) : i === 0));
+    const { talk, alone } = kept?.filesTotal ? kept.goWith : { talk: true, alone: false };
     const unused = temp.reduce<number | null>((least, one) => (one.unused === null || (least !== null && least < one.unused) ? least : one.unused), null);
     const goes = (kept?.conversations ?? []).map((one) => one.goes);
     const dates = goes.filter((one) => one !== null);
     const talks = days === null ? `Claude Code deletes none of them at the moment, because it can’t make sense of ${store.tidy(paused ?? 'its settings')}.`
       : [`Deleted by Claude Code ${count(days, 'day')} after they were last used${by === null || by === project?.folder ? '' : `, because of the settings of ${store.nameOf(by)}`}.`, first(dates.length ? Math.min(...dates) : null), desktop !== undefined && (goes.length > dates.length || desktop !== null) ? ofDesktop(desktop) : ''].filter(Boolean).join(' ');
-    const ways = [days === null || (!project?.conversations && kept?.goes === null) ? '' : 'with their conversation', temp.some((one) => one.restart) ? 'when the computer restarts' : '', unused === null ? (temp.every((one) => one.known) ? '' : 'when the system clears its temp folder') : unused === 0 ? 'by the system every day' : `after ${lasting(unused)} in which nothing read or changed them`].filter(Boolean);
-    return { talks, files: ways.length ? `Deleted ${new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(ways)}. ${first(kept?.goes)}` : 'Nothing deletes them by itself.' };
+    const ways = [days !== null && talk ? 'with their conversation' : '', temp.some((one) => one.restart) ? 'when the computer restarts' : '', unused === null ? (temp.every((one) => one.known) ? '' : 'when the system clears its temp folder') : unused === 0 ? 'by the system every day' : `after ${lasting(unused)} in which nothing read or changed them`].filter(Boolean);
+    const files = [
+      ways.length ? `Deleted ${new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(ways)}.` : '',
+      alone && days !== null ? `Saved results ${ways.length ? 'also ' : ''}go ${count(days, 'day')} after they were written.` : '',
+    ].filter(Boolean);
+    return { talks, files: files.length ? [...files, first(kept?.goes)].filter(Boolean).join(' ') : 'Nothing deletes them by itself.' };
   });
   const show = (path: string): void => void store.attempt(() => host.openFolder(path));
 </script>

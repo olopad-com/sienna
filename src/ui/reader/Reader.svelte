@@ -118,6 +118,17 @@
     if (timer) search();
     void reading.findOn();
   }
+  let follower: HTMLButtonElement | undefined = $state();
+  function press({ detail }: MouseEvent): void {
+    if (detail > 1) return; // A double click means what a click does. Its second press would take that back.
+    if (reading.following) reading.pause('you pressed the button');
+    else reading.follow();
+  }
+  /** It goes away with this, and the keyboard goes on at the button that stays. */
+  function dock({ detail }: MouseEvent): void {
+    if (!detail) follower?.focus();
+    reading.follow();
+  }
   function fieldKeys(event: KeyboardEvent): void {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -200,7 +211,7 @@
     </div>
 
     {#if reading.paused && reading.added > 0 && reading.atEnd && !asTable}
-      <button class="dock" title="Go to the end and follow" style:--digits={Math.max(3, String(lastLines.at(-1)?.number ?? '').length)} onclick={() => reading.follow()}>
+      <button class="dock" title="Go to the end and follow" style:--digits={Math.max(3, String(lastLines.at(-1)?.number ?? '').length)} onclick={dock}>
         {#each lastLines as { number, level, time, rest } (number)}<span class={['line', level]}><span class="no">{number}</span><span class="time">{time}</span>{rest}</span>{/each}
       </button>
     {/if}
@@ -210,9 +221,10 @@
         <span class="gone"><Gone size={18} /><strong>This file has been deleted</strong></span><p class="story">This is what was read before</p>
       {:else}
         {#if reading.tails && !asTable}
-          {#if reading.following}<button class={['button', { now: reading.live }]} aria-pressed="true" onclick={() => reading.pause('you pressed the button')}><span class={['dot', reading.live ? 'beats' : 'off']}></span>Following</button>
-          {:else if reading.added > 0}<button class="button primary" onclick={() => reading.follow()}><Down size={18} />{reading.atEnd ? '' : 'More than '}{count(reading.added, 'new line')}</button>
-          {:else}<button class="button" onclick={() => reading.follow()}><Down size={18} />Follow</button>{/if}
+          <button class={['button', { now: reading.following && reading.live, primary: !reading.following && reading.added > 0 }]} aria-pressed={reading.following || undefined} bind:this={follower} onclick={press}>
+            {#if reading.following}<span class={['dot', reading.live ? 'beats' : 'off']}></span>Following
+            {:else}<Down size={18} />{#if reading.added > 0}{reading.atEnd ? '' : 'More than '}{count(reading.added, 'new line')}{:else}Follow{/if}{/if}
+          </button>
           <p class={['story', { besides: part }]}>{story}</p>
         {:else if asTable}<p class="story">{reading.shown > 1 ? count(rows, 'row') : ''}</p>
         {:else if reading.anew}<p class="story">{story}</p>{/if}

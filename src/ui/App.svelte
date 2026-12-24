@@ -46,7 +46,7 @@
   // The button that led here may have gone with its page. The keyboard then goes on at the title.
   $effect(() => {
     void view;
-    if (view.at !== 'files' && view.at !== 'start' && document.activeElement === document.body && !store.question && !store.viewer && !store.listing) void read();
+    if (view.at !== 'files' && view.at !== 'start' && document.activeElement === document.body && !store.question && !store.viewer && !store.listing) void read(true);
   });
 
   void store.start().catch((error: Error) => (store.broken = error.message));

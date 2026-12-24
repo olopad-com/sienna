@@ -58,7 +58,7 @@ export function snapshot(root: string): Record<string, string> {
     else if (entry.isDirectory()) result[name] = 'folder';
     // Claude Code rewrites its settings file all the time: what it says matters, not its bytes.
     else if (entry.name === '.claude.json') result[name] = meaning(fs.readFileSync(full, 'utf8'));
-    else result[name] = `${createHash('sha256').update(fs.readFileSync(full)).digest('hex').slice(0, 16)} ${Math.round(fs.statSync(full).mtimeMs / 1000)}`;
+    else result[name] = `${createHash('sha256').update(fs.readFileSync(full)).digest('hex').slice(0, 16)} ${Math.round(Math.round(fs.statSync(full).mtimeMs) / 1000)}`; // Node copies dates to the millisecond.
   }
   return result;
 }

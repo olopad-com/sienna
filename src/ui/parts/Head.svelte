@@ -48,7 +48,7 @@
 {/snippet}
 
 <header class={['k-' + kind.tone, { large }]}>
-  <button class="button quiet icon" aria-label="Back" title="Back (Alt+Left)" disabled={!store.trail.length} onclick={() => store.back()}><ArrowLeft size={18} /></button>
+  <button class="button quiet icon" data-again="back" aria-label="Back" title="Back (Alt+Left)" disabled={!store.trail.length} onclick={() => store.back()}><ArrowLeft size={18} /></button>
   <button class="button quiet icon list" aria-label="Show the list" title="Show the list" onclick={() => void list()}><List size={18} /></button>
   {#if large}
     {#if projectId}<button class="button quiet inside" onclick={() => store.open({ at: 'project', projectId })}><Folder size={18} color="var(--folder)" /><span class="one-line">{store.name(projectId)}</span></button>{/if}
@@ -65,7 +65,8 @@
   .large.k-other { padding-bottom: 0; }
   .large .name { flex: 1 0 100%; gap: 18px; padding: 10px 24px 0 12px; align-items: flex-start; }
   .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding-left: 6px; }
-  .words { min-width: 0; display: grid; gap: 1px; }
+  /* All the room there is, also before its facts are known: with them it would be another height. */
+  .words { flex: 1; min-width: 0; display: grid; gap: 1px; }
   h1 { font-size: 20px; letter-spacing: -0.02em; line-height: 1.2; text-wrap: wrap; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .large h1 { display: block; font-size: 28px; letter-spacing: -0.03em; line-height: 1.12; text-wrap: balance; }
   .large .words { gap: 6px; }

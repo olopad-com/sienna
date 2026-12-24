@@ -326,6 +326,7 @@ const scenarios: Scenario[] = [
     const file = path.join(o.root, 'all.sienna');
     await button(o, 'Back up everything').click();
     await o.page.locator('main label', { hasText: 'Your own instructions and settings' }).waitFor();
+    await o.page.locator('main label', { hasText: 'Downloaded packages' }).waitFor(); // The one that is off comes once everything is counted.
     await o.page.emulateMedia({ forcedColors: 'active' });
     const ticks = await o.page.locator('main label').evaluateAll((all) => all.map((one) => [one.querySelector('input')?.checked, one.querySelector('svg')?.checkVisibility({ visibilityProperty: true })]));
     assert.ok(ticks.some(([on]) => !on) && ticks.every(([on, tick]) => on === tick), 'with a contrast theme, only what is on has a tick');

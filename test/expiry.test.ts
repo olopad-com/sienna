@@ -63,7 +63,17 @@ test('the rule that is nearest to the files counts', () => {
 
 test('where a rule can’t be followed there is no date', () => {
   const system = 'q /tmp 1777 root root 10d\n';
-  for (const odd of ['x /tmp/claude-%U', 'x /tmp/*/scratch', 'x /tmp/claude-1000/-home-*', 'x "/tmp/claude\\x2d1000"', 'e /tmp - - - mM:3d', 'e /tmp - - - "3 fortnights"']) assert.deepEqual(rule(system + odd), [undefined, false], odd);
+  for (const odd of ['x /tmp/claude-%U', 'x /tmp/*/scratch', 'x /tmp/claude-1000/-home-*', 'x "/tmp/claude\\0551000"', 'e /tmp - - - mM:3d', 'e /tmp - - - "3 fortnights"']) assert.deepEqual(rule(system + odd), [undefined, false], odd);
+  // Braces count for some kinds of lines only, and X with an age is a rule for what is in the folder.
+  for (const odd of ['e /tmp/{claude-1000,scratch} - - - 1d', 'e /tmp/[[:graph:]]laude-1000 - - - 1d', 'X /tmp/claude-1000 - - - 1d']) assert.deepEqual(rule(system + odd), [undefined, false], odd);
+  assert.deepEqual(rule(`${system}x /tmp/other-{a,b}\nd /tmp/{claude-1000,x} - - - 1d`), [10, false]);
+  assert.deepEqual(rule(`${system}x /tmp/{a,b}`), [10, false]);
+  assert.deepEqual(rule(`${system}x "/tmp/claude\\x2d1000"`), [null, false]);
+  assert.deepEqual(rule(`${system}e /tmp/claude-[[:digit:]]* - - - 1d`), [1, false]);
+  // Emptied from the inside at every start.
+  for (const odd of ['R! /tmp/claude-1000/*', 'R! /tmp/claude-*/*', 'R! "/tmp/claude\\x2d1000"', 'R! /tmp/{claude-1000,scratch}', 'D! /tmp/claude-1000']) assert.deepEqual(rule(system + odd), [10, true], odd);
+  for (const odd of ['R! /tmp/claude-1000/-home-anna', 'R! /tmp/{a,b}']) assert.deepEqual(rule(system + odd), [10, false], `${odd} doesn’t empty all of it`);
+  assert.deepEqual(rule(`${system}x /tmp/*`, '/tmp/.work/claude-1000'), [10, false], 'a star is not for hidden folders');
   assert.deepEqual(rule('x /%b\nq /tmp 1777 root root 10d'), [undefined, false]);
   assert.deepEqual(rule('x /tmp/[\nq /tmp 1777 root root 10d'), [10, false], 'a pattern that is none is only a name');
 });
@@ -282,6 +292,6 @@ test('says it in the words of a person', () => {
   assert.match(say([{}], { desktop: null }), / after it was last used\. Those of its desktop app stay\.$/);
   assert.match(say([{}], { desktop: 60 }), / Those of its desktop app go after 60 days\.$/);
   // What Claude Code saved beside a conversation is in no temp folder, and has a date of its own.
-  assert.equal(savedRule({ days: 5, by: 'tides', paused: null, temp: [usual] }, (id) => id), 'Claude Code deletes an answer it saved 5 days after it was written, or earlier with its conversation, because of the settings of tides.');
+  assert.equal(savedRule({ days: 5, by: 'tides', paused: null, temp: [usual] }, (id) => id), 'Claude Code deletes a saved result 5 days after it was written, or earlier with its conversation, because of the settings of tides.');
   assert.deepEqual(['/tmp/claude-1000/a/b.txt', '/tmp/claude-10000/a/b.txt', '/home/anna/.claude/projects/a/b.txt'].map((file) => tempOf([usual], file).length), [1, 0, 0]);
 });

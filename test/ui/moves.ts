@@ -254,10 +254,18 @@ export const moveScenarios: Scenario[] = [
       await fsp.utimes(pump, before, before);
       await written.waitFor({ state: 'detached' });
     });
+    // On a large screen everything has room beside the buttons, and what is still to come must not look as if it had none.
+    await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(0.5));
+    await slow(o, 200, 'text');
+    await still(['tide.log'], async () => {
+      await row(o, 'tide.log').click();
+      await measured(o, 'tide.log');
+      await o.page.locator('main header').getByText('3,000 lines').waitFor();
+    });
   }, { width: 1024, height: 720, prepare: async (sample) => {
     const pad = await pads({ sample }, 'harbour-map');
     for (const name of DRAWN) await fsp.writeFile(path.join(pad, name), 'print(1)\n');
-    await fsp.writeFile(path.join(pad, 'pump.log'), 'pumping\n'.repeat(3000));
+    for (const name of ['pump.log', 'tide.log']) await fsp.writeFile(path.join(pad, name), 'pumping\n'.repeat(3000));
     const say = (type: 'user' | 'assistant', text: string): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: '2026-03-14T10:00:00Z', message: { role: type, content: [{ type: 'text', text }] } })}\n`;
     await fsp.writeFile(path.join(sample.configDir, 'projects', folderName(sample.code('harbour-map')), `${LONG}.jsonl`), ['Count the boats', 'And the buoys', 'No, only the boats'].map((one) => say('user', one) + say('assistant', 'Counted.')).join(''));
   } }],

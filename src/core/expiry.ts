@@ -103,11 +103,18 @@ export async function clearing(root: string): Promise<Clearing> {
   ]);
   if (rules === null || timer === null) return unknown;
   const active = (one: string | null): boolean => /^ActiveState=active$/m.test(one ?? '');
-  const asked = [ruleFor(rules, root), ruleFor((own ?? '').replaceAll('%h', os.homedir()), root)];
+  const asked = [ruleFor(rules, root), ruleFor((own ?? '').replace(/%([hCSLt])/g, (_, letter: string) => ownFolder(letter)), root)];
   const restart = inMemory || asked.some((one) => one.boot);
   const ages = asked.filter((_, i) => active(i ? ownTimer : timer)).map((one) => one.age);
   const some = ages.filter((one) => typeof one === 'number');
   return { after: ages.includes(undefined) || !some.length ? null : Math.min(...some), known: !ages.includes(undefined), restart };
+}
+
+/** What these letters stand for in someone's own rules. */
+function ownFolder(letter: string): string {
+  const { XDG_CACHE_HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR = '' } = process.env;
+  const state = XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  return { h: os.homedir(), C: XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), S: state, L: path.join(state, 'log'), t: XDG_RUNTIME_DIR }[letter] ?? '';
 }
 
 function onMac(root: string): Clearing {
@@ -146,23 +153,28 @@ export function ruleFor(rules: string, folder: string): { age: number | null | u
   const way = folder.split('/').filter(Boolean);
   const along: Rule[][] = way.map(() => []);
   let unsure = false;
+  let emptied = false;
   for (const line of rules.split('\n')) {
     const [type = '', written = '', mode = '-', user = '-', group = '-', age = '-'] = (line.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) ?? []).map((one) => one.replace(/^(["'])(.*)\1$/, '$2'));
     if (!/^[A-Za-z]/.test(type)) continue;
-    const parts = fill(written);
-    const same = (part: string, i: number): boolean => (part.includes('\0') || (FINDS + MORE).includes(type.charAt(0)) ? matches(part, way[i] ?? '') : part === way[i]);
-    if (!parts?.length || !parts.slice(0, way.length).every(same)) continue;
-    // A rule about something in there, or one that is only settled on the way: too much to follow.
-    if (parts.length > way.length || parts.some((part) => part.includes('\0'))) {
-      unsure ||= !type.includes('!');
-      continue;
+    const pattern = (FINDS + MORE).includes(type.charAt(0));
+    const all = pattern ? spread(written) : [written];
+    for (const parts of all.map(fill)) {
+      const same = (part: string, i: number): boolean => (part.includes('\0') || pattern ? matches(part, way[i] ?? '') : part === way[i]);
+      if (!parts?.length || !parts.slice(0, way.length).every(same)) continue;
+      const unsettled = parts.some((part) => part.includes('\0'));
+      // A rule about something in there, or one that is only settled on the way, or that not all versions read alike: too much to follow.
+      if (parts.length > way.length || unsettled || all.length > 1) {
+        unsure ||= !type.includes('!');
+        emptied ||= /^[DR]/.test(type) && !unsettled && parts.slice(way.length).every((part) => part === '*');
+      } else along[parts.length - 1]?.push({ type: type.charAt(0), age, path: parts.join('/'), rest: `${mode} ${user} ${group} ${age}`, atBoot: type.includes('!') });
     }
-    along[parts.length - 1]?.push({ type: type.charAt(0), age, path: parts.join('/'), rest: `${mode} ${user} ${group} ${age}`, atBoot: type.includes('!') });
   }
 
   // Newer versions spare what a nearer rule protects, older ones do not, so that is not promised.
-  const boot = along.some((here) => [MAKES, FINDS].some((kind) => firsts(here, kind).some(({ type }) => type === 'D' || type === 'R')));
-  if (unsure) return { age: undefined, boot };
+  const boot = emptied || along.some((here) => [MAKES, FINDS].some((kind) => firsts(here, kind).some(({ type }) => type === 'D' || type === 'R')));
+  // With an age of its own, such a line is about what is in the folder after all.
+  if (unsure || along.flat().some((one) => one.type === 'X' && !one.atBoot && one.age !== '-')) return { age: undefined, boot };
   const nearest = along.map((here) => here.filter((one) => !one.atBoot)).findLast((here) => here.some((one) => one.type !== 'X')) ?? [];
   const ages = [...firsts(nearest, MAKES).filter((one) => 'dDvqQC'.includes(one.type)), ...firsts(nearest, FINDS).filter((one) => 'exrR'.includes(one.type))].map((one) => ageOf(one.age));
   if (ages.includes(undefined) || nearest.some((one) => one.type === 'X')) return { age: undefined, boot };
@@ -175,13 +187,23 @@ const firsts = (rules: Rule[], kind: string): Rule[] => rules.filter((one) => {
   return first === one || first?.rest === one.rest;
 });
 
+const SETS: Record<string, string> = { digit: '0-9', alpha: 'a-zA-Z', alnum: 'a-zA-Z0-9', lower: 'a-z', upper: 'A-Z' };
+
+/** `/tmp/{a,b}` is one line for two paths. */
+function spread(written: string): string[] {
+  const [whole, start = '', one = '', end = ''] = /^(.*?)\{([^{}]*)\}(.*)$/.exec(written) ?? [];
+  return whole === undefined ? [written] : one.split(',').flatMap((part) => spread(start + part + end));
+}
+
 /** A path of a rule in its parts, with \0 for what only the system can fill in. Null when it leads elsewhere. */
 function fill(written: string): string[] | null {
-  const filled = written.replace(/\\(x[\da-f]{2}|[0-7]{3}|.)/gi, '\0').replace(/%(.)/g, (_, letter: string) => ({ T: '/tmp', V: '/var/tmp', '%': '%' })[letter] ?? '\0');
+  const plain = written.replace(/\[:([a-z]+):\]/g, (all, name: string) => SETS[name] ?? all).replace(/\[[^\]/]*\[[:.=][^/]*?\]\]/g, '\0');
+  const filled = plain.replace(/\\(x[\da-f]{2}|[0-7]{3}|.)/gi, (_, code: string) => (/^x[2-7]/i.test(code) ? String.fromCharCode(Number.parseInt(code.slice(1), 16)) : '\0')).replace(/%(.)/g, (_, letter: string) => ({ T: '/tmp', V: '/var/tmp', '%': '%' })[letter] ?? '\0');
   return filled.startsWith('/') ? filled.split('/').filter(Boolean) : null;
 }
 
 function matches(pattern: string, name: string): boolean {
+  if (name.startsWith('.') && !/^[.\0]/.test(pattern)) return false; // A star is not for what is hidden.
   const source = pattern.replace(/\[[^\]]+\]|[^]/g, (one) =>
     one === '*' || one === '\0' ? '.*' : one === '?' ? '.' : one.length > 1 ? `[${one.slice(1, -1).replace(/^!/, '^').replace(/[\\[\]]/g, '\\$&')}]` : one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   try {

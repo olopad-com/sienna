@@ -1,11 +1,12 @@
 import { tick } from 'svelte';
 
-/** Puts the keyboard in the page that is open, once it is there. */
-export async function read(): Promise<void> {
+/** Puts the keyboard in the page that is open, once it is there. `free`: only if it is nowhere else by then. */
+export async function read(free = false): Promise<void> {
   await tick();
   for (let i = 0; i < 60; i++) {
     const title = document.querySelector<HTMLElement>('main h1');
     if (title) {
+      if (free && document.activeElement !== document.body) return;
       title.tabIndex = -1;
       return title.focus();
     }

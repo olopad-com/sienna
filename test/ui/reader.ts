@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { footer, inTide, lines, over, REST, seen, stands } from './files.ts';
 import type { Opened } from './open.ts';
-import { button, pads, row, twice, until, type Scenario } from './steps.ts';
+import { button, focused, pads, row, twice, until, type Scenario } from './steps.ts';
 
 const record = (i: number): string => `${JSON.stringify({ id: i, name: `buoy ${i}`, nested: { depth: i, note: 'x'.repeat(160) } })}\n`;
 const records = (from: number, n: number): string => Array.from({ length: n }, (_, i) => record(from + i)).join('');
@@ -379,6 +379,27 @@ export const readerScenarios: Scenario[] = [
     }, [live, other]);
     await until('the last one is there', async () => (await seen(o)).last.includes('line 400 '));
   }, { prepare: put({ 'live.log': lines(1, 400), 'other.log': lines(1, 3000) }) }],
+  ['following is one button, for a double click and for the keyboard', async (o) => {
+    await inTide(o);
+    await row(o, 'live.log').click();
+    await until('its end', async () => (await seen(o)).last.includes('line 400 '));
+    await button(o, 'Following').focus();
+    for (const name of ['Follow', 'Following', 'Follow']) {
+      await o.page.keyboard.press('Enter');
+      await until(`the keyboard on ${name}`, async () => (await focused(o)) === name);
+    }
+    await twice(o, button(o, 'Follow'), () => button(o, 'Following').waitFor());
+    await o.page.waitForTimeout(200);
+    assert.ok(await button(o, 'Following').isVisible(), 'the second press takes nothing back');
+    await button(o, 'Following').click();
+    await add(o, 'live.log', lines(401, 1));
+    await button(o, '1 new line').waitFor();
+    const dock = o.page.getByTitle('Go to the end and follow');
+    if (!(await dock.isVisible())) return; // In a low window the button alone says so.
+    await dock.focus();
+    await o.page.keyboard.press('Enter');
+    await until('the keyboard on the button that stays', async () => (await focused(o)) === 'Following');
+  }, { prepare: put({ 'live.log': lines(1, 400) }) }],
   ['at rest the text costs nothing', async (o) => {
     await inTide(o);
     await row(o, 'live.log').click();

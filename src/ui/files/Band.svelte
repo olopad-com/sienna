@@ -83,7 +83,7 @@
   </header>
 {:else}
   <header>
-    <button class="button quiet icon" aria-label="Back" title="Back (Alt+Left)" disabled={!store.trail.length} onclick={() => store.back()}><ArrowLeft size={18} /></button>
+    <button class="button quiet icon" data-again="back" aria-label="Back" title="Back (Alt+Left)" disabled={!store.trail.length} onclick={() => store.back()}><ArrowLeft size={18} /></button>
     <nav aria-label="The way here" bind:clientWidth={room}>
       {#if trail.length > 1}
         <button class="part first" title="All projects" aria-label="All projects" onclick={() => go(trail[0]!.place)}>{@render sign(trail[0]!.place)}</button><ChevronRight size={16} />

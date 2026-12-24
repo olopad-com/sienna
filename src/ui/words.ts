@@ -47,12 +47,12 @@ export function rulesOf({ days, desktop, by, paused, temp }: Expiry, name: (fold
     : paused !== null ? `Claude Code deletes nothing by itself at the moment, because it can’t make sense of ${tidy(paused)}.` : '',
   ].filter(Boolean).join(' ');
 }
-/** An answer that Claude Code saved with a conversation also goes one by one. */
+/** What Claude Code saved with a conversation, such as a long answer of a command, also goes one by one. */
 export const savedRule = ({ days, by }: Expiry, name: (folder: string) => string): string =>
-  days === null ? '' : `Claude Code deletes an answer it saved ${count(days, 'day')} after it was written, or earlier with its conversation${because(by, name)}.`;
+  days === null ? '' : `Claude Code deletes a saved result ${count(days, 'day')} after it was written, or earlier with its conversation${because(by, name)}.`;
 /** The conversations of the desktop app have a period of their own. */
 export const ofDesktop = (days: number | null): string => (days === null ? 'Those of its desktop app stay.' : `Those of its desktop app go after ${count(days, 'day')}.`);
-/** The temp folder a file is in. An answer that Claude Code saved with a conversation is in none. */
+/** The temp folder a file is in. What Claude Code saved with a conversation is in none. */
 export const tempOf = (temp: Temp[], file: string): Temp[] => temp.filter(({ root }) => file.startsWith(root) && /^[\\/]/.test(file.slice(root.length)));
 
 const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long' });

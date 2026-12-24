@@ -46,11 +46,11 @@
   /** Projects and conversations, above the folders themselves. */
   const upper = $derived(folder.place.sessionId === null);
   const sorting = $derived(session.sorting[upper ? 'upper' : 'inside']);
-  // Looking at a file moves its date, also when it is Sienna who draws a small picture of it. The order stays, for whoever goes through it from the top.
+  // Looking at a file moves its date, also when it is Sienna who draws a small picture of it. For the rest of the day the order stays, for whoever goes through it from the top.
   const firstDates = new Map<string, number>();
   let datesFor = '';
   function dueOf(key: string, goes: number | null): number | null {
-    const list = `${keyOf(folder.place)} ${sorting.by} ${sorting.down}`;
+    const list = `${keyOf(folder.place)} ${sorting.by} ${sorting.down} ${new Date(now).toDateString()}`;
     if (datesFor !== list) firstDates.clear();
     datesFor = list;
     if (goes !== null && !firstDates.has(key)) firstDates.set(key, goes);
@@ -125,7 +125,7 @@
 </script>
 
 <!-- A table, of which only the rows near the window are there. -->
-<div class={['table', { beside, upper, expiring: sorting.by === 'expires', kinds: sorting.by === 'kind' }]} role="table" aria-label="What is in {folder.trail.at(-1)?.name ?? 'here'}" aria-rowcount={rows.length + 1}>
+<div class={['table', { beside, upper, expiring: sorting.by === 'expires', kinds: sorting.by === 'kind', sizes: sorting.by === 'size' }]} role="table" aria-label="What is in {folder.trail.at(-1)?.name ?? 'here'}" aria-rowcount={rows.length + 1}>
   {#if !beside}
     <div class="heads" role="row">
       {#each COLUMNS as { by, word } (by)}
@@ -246,12 +246,21 @@
   }
   @container (max-width: 620px) {
     .table:not(.beside) { --cols: minmax(0, 1fr) 98px 136px; }
-    .table:not(.beside) .kind, .glimpse, .expiring .changed, .table:not(.expiring) .expires { display: none; }
-    /* That it is being written says as much: its date has just moved. */
-    .expiring .row:has(.live) .expires { display: none; }
-    .expiring .row:has(.live) .changed { display: flex; }
+    .kinds:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 150px) 98px; }
+    .glimpse, :is(.expiring, .kinds) .changed, .table:not(.expiring) .expires { display: none; }
   }
-  @container (max-width: 430px) { .table:not(.beside) { --cols: minmax(0, 1fr) 136px; } .table:not(.beside) .size { display: none; } }
-  @container (max-width: 330px) { .table:not(.beside) { --cols: minmax(0, 1fr); } .changed, .table .expires { display: none; } }
+  /* That a file is being written says as much: its date has just moved. Only files can be followed. */
+  @container (min-width: 331px) and (max-width: 620px) {
+    .expiring .row:has(.follow) .expires { display: none; }
+    .expiring .row:has(.follow) .changed { display: flex; }
+  }
+  @container (max-width: 430px) {
+    .table:not(.beside) { --cols: minmax(0, 1fr) 136px; }
+    .table:not(.beside, .sizes) .size, .sizes .changed { display: none; }
+  }
+  @container (max-width: 330px) {
+    .table:not(.beside) { --cols: minmax(0, 1fr); }
+    .table:not(.beside) :is(.kind, .size, .changed, .expires) { display: none; }
+  }
   @container (max-width: 260px) { .beside .size { display: none; } .beside { --cols: minmax(0, 1fr); } }
 </style>

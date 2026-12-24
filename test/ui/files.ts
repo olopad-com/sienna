@@ -16,6 +16,7 @@ export const inTide = async (o: Opened): Promise<void> => {
   await place(o, 'Fix the spring tide drift').waitFor();
 };
 const DAY = 86_400_000;
+const FOUR = ['one.txt', 'two.txt', 'three.txt', 'four.txt'];
 const line = (i: number): string => `2026-03-14 16:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${i % 100 === 50 ? 'ERROR' : 'INFO '} display: line ${i} drawn${i === 1234 ? ' needle' : ''}\n`;
 export const lines = (from: number, n: number): string => Array.from({ length: n }, (_, i) => line(from + i)).join('');
 export const footer = (o: Opened) => o.page.locator('main .reader footer');
@@ -122,6 +123,34 @@ export const fileScenarios: Scenario[] = [
     const was = await box.getByRole('checkbox').isChecked();
     await twice(o, box, () => until('the first press', async () => (await box.getByRole('checkbox').isChecked()) !== was));
     await until('both presses', async () => (await box.getByRole('checkbox').isChecked()) === was);
+  }],
+  ['Back that is pressed quickly goes back as often as it was pressed', async (o) => {
+    await inTide(o);
+    for (const name of FOUR) {
+      await row(o, name).click();
+      await heading(o, name).waitFor();
+    }
+    const { x, y, width, height } = (await o.page.locator('main').getByRole('button', { name: 'Back' }).boundingBox())!;
+    await o.page.mouse.move(x + width / 2, y + height / 2);
+    // The page is another one after each, and its button is, too.
+    for (const [i, name] of FOUR.slice(0, 3).reverse().entries()) {
+      await o.page.mouse.down({ clickCount: i + 1 });
+      await o.page.mouse.up({ clickCount: i + 1 });
+      await heading(o, name).waitFor();
+    }
+  }, { prepare: async (sample) => {
+    const pad = await pads({ sample }, 'tide-clock');
+    for (const name of FOUR) await fsp.writeFile(path.join(pad, name), name);
+  } }],
+  ['a picture that is closed before it could be shown leaves nothing behind', async (o) => {
+    await inTide(o);
+    await show(o, 'Gallery').click();
+    await o.page.evaluate('{ const { prototype } = HTMLImageElement; const real = prototype.decode; prototype.decode = async function () { await real.call(this); await new Promise((done) => setTimeout(done, 200)); }; }');
+    await tile(o, 'phone.svg').click();
+    await o.page.getByRole('dialog').waitFor();
+    await o.page.keyboard.press('Escape');
+    await o.page.getByRole('dialog').waitFor({ state: 'detached' });
+    await o.page.waitForTimeout(500); // What the page complains about fails every scenario.
   }],
   ['the gallery opens pictures over the whole window, and a drag never closes them', async (o) => {
     await inTide(o);
@@ -760,6 +789,7 @@ export const fileScenarios: Scenario[] = [
     await o.page.locator('main .meta').getByText(`Expires ${first}`).waitFor();
     await o.page.locator('main .project').click();
     await o.page.locator('main').getByText(`Deleted by Claude Code 3 days after they were last used. The first can go ${first}.`).waitFor();
+    await o.page.locator('main').getByText(/^Deleted with their conversation.*\. Saved results also go 3 days after they were written\. The first can go from /).waitFor();
     await o.page.locator('main').getByRole('button', { name: 'Show conversations' }).click();
     await o.page.locator('section [data-row]').filter({ hasText: 'Fix the spring tide drift' }).first().click();
     await o.page.locator('main .meta').getByText(`Expires ${first}`).waitFor();
@@ -767,6 +797,13 @@ export const fileScenarios: Scenario[] = [
     await fsp.appendFile(talk, `${JSON.stringify({ type: 'user', uuid: 'said-now', timestamp: new Date().toISOString(), message: { role: 'user', content: 'Go on' } })}\n`);
     await back(o);
     await until('its date moves', async () => !(await o.page.locator('main .meta').textContent())?.includes(`Expires ${first}`));
+    // Nothing but a restart or the system deletes a scratchpad that is left without its conversation, and a saved result has its own date.
+    await fsp.rm(talk);
+    await nav(o, /^All projects/).click();
+    await search(o).fill('');
+    await nav(o, /tide-clock/).click();
+    await back(o);
+    await until('what still deletes its files', async () => ((text) => /Saved results (also )?go 3 days after they were written/.test(text) && !text.includes('with their conversation'))((await o.page.locator('main .kept').textContent()) ?? ''));
   }, { prepare: async (sample) => {
     await fsp.writeFile(path.join(sample.configDir, 'settings.json'), '{ "cleanupPeriodDays": 3 }');
     for (const name of ['tide-clock', 'harbour-map']) {
@@ -786,10 +823,12 @@ export const fileScenarios: Scenario[] = [
       const answer = all.get('service')!;
       const seen = new Set<string>();
       const day = 86_400_000;
+      // Close together, so that whatever this system has rules for doesn’t come in between. Those that were seen last go first.
+      const due: Record<string, [before: number, after: number]> = { 'a.txt': [1, 9.2], 'b.txt': [1.1, 9.1], 'c.txt': [1.2, 9] };
       all.set('service', async (event, method, args) => {
         const said = (await answer(event, method, args)) as { value?: { files?: { path: string; goes: number | null }[] } };
         if (method === 'text') seen.add((args[0] as { file: string }).file);
-        if (method === 'folder') for (const one of said.value?.files ?? []) one.goes = Date.now() + day * (((name) => (seen.has(name) ? 9 : 1 + ['a.txt', 'b.txt', 'c.txt'].indexOf(name) || 8))(one.path.split(/[\\/]/).at(-1)!));
+        if (method === 'folder') for (const one of said.value?.files ?? []) one.goes = Date.now() + day * ((name) => due[name]?.[seen.has(name) ? 1 : 0] ?? 12)(one.path.split(/[\\/]/).at(-1)!);
         return said;
       });
     });
@@ -810,10 +849,45 @@ export const fileScenarios: Scenario[] = [
       await back(o);
     }
     assert.deepEqual(await names(), ['a.txt', 'b.txt', 'c.txt']);
+    // But not for ever: left open, it is right again the next day.
+    await o.page.evaluate('{ const real = Date.now; Date.now = () => real() + 86_400_000; }');
+    await until('the order of the next day', async () => (await names()).join() === 'c.txt,b.txt,a.txt');
   }, { prepare: async (sample) => {
     const pad = await pads({ sample }, 'tide-clock');
     for (const name of ['a.txt', 'b.txt', 'c.txt']) await fsp.writeFile(path.join(pad, name), name);
   } }],
+  ['a small window keeps the column its list is sorted by', async (o) => {
+    await o.app.evaluate(({ ipcMain }) => {
+      const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };
+      const answer = all.get('service')!;
+      all.set('service', async (event, method, args) => {
+        const said = (await answer(event, method, args)) as { value?: { folders?: { type: string; running: boolean; goes: number | null }[] } };
+        if (method === 'folder') for (const one of said.value?.folders ?? []) if (one.type === 'project') [one.running, one.goes] = [true, Date.now() - 1000];
+        return said;
+      });
+    });
+    const head = (name: string) => files(o).getByRole('columnheader', { name });
+    const heads = (): Promise<string[]> => files(o).getByRole('columnheader').evaluateAll((all) => all.filter((one) => one.checkVisibility()).map((one) => `${one.textContent?.trim()}${one.ariaSort === 'none' ? '' : ' *'}`));
+    const zoom = (by: number): Promise<void> => o.app.evaluate(({ BrowserWindow }, by) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(by), by);
+    /** Nothing in a row may lie over what stands beside it or in the next row. */
+    const apart = (): Promise<boolean> => files(o).locator('.row').evaluateAll((rows) => rows.every((one) => {
+      const [row, cells] = [one.getBoundingClientRect(), [...one.children].filter((cell) => cell.checkVisibility()).map((cell) => cell.getBoundingClientRect())];
+      return cells.every((cell, i) => cell.top >= row.top - 1 && cell.bottom <= row.bottom + 1 && (i === 0 || cell.left >= cells[i - 1]!.right - 1));
+    }));
+    await nav(o, /^Files/).click();
+    await row(o, 'tide-clock').waitFor();
+    for (const [column, middle, narrow] of [['Kind', ['Name', 'Kind *', 'Size'], ['Name', 'Kind *']], ['Size', ['Name', 'Size *', 'Changed'], ['Name', 'Size *']], ['Expires', ['Name', 'Size', 'Expires *'], ['Name', 'Expires *']]] as const) {
+      await zoom(0.8);
+      await head(column).getByRole('button').click();
+      for (const [by, wanted] of [[1.2, middle], [1.5, narrow], [1.75, ['Name']]] as const) {
+        await zoom(by);
+        await until(`${column} at ${by}`, async () => (await heads()).join() === wanted.join());
+        assert.ok(await apart(), `${column} at ${by}`);
+        const date = files(o).locator('.row .expires').first();
+        if (column === 'Expires' && by < 1.7) assert.deepEqual([await date.isVisible(), (await date.textContent())?.trim()], [true, 'any time now'], 'that it is open says nothing about its files');
+      }
+    }
+  }, { width: 900, height: 620 }],
   ['an open conversation grows while Claude works in it', async (o) => {
     await search(o).fill('Fix the spring tide drift');
     await o.page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).first().click();
