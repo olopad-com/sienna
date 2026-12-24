@@ -111,7 +111,10 @@ async function anew(): Promise<Used> {
   await fsp.mkdir(path.join(pad, 'clone.git', 'refs'), { recursive: true });
   // As the cache of a package manager has them.
   await fsp.mkdir(path.join(pad, 'mod', 'lib@v1', 'inner'), { recursive: true });
-  for (const file of ['a.go', 'inner/b.go']) await fsp.writeFile(path.join(pad, 'mod', 'lib@v1', file), 'package a', { mode: 0o444 });
+  for (const file of ['a.go', 'inner/b.go'].map((name) => path.join(pad, 'mod', 'lib@v1', name))) {
+    await fsp.writeFile(file, 'package a', { mode: 0o444 });
+    await fsp.utimes(file, 1_773_418_800, 1_773_418_800); // To the second: on the way to another drive, the rest is rounded.
+  }
   for (const one of ['inner', '.']) await fsp.chmod(path.join(pad, 'mod', 'lib@v1', one), 0o555);
   if (process.platform !== 'win32') await fsp.symlink('clone.git', path.join(pad, 'latest'));
   await backup(b.library, { scope: { kind: 'project', projectId: folderName(folder) }, conversations: true, scratchpads: true, dependencies: true, personal: false }, backupOf(b), '');

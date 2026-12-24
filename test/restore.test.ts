@@ -489,7 +489,8 @@ test('dates and names at the edge of what a zip and a disk allow', async (t) => 
     const before = await snapshot(b.root);
     const { activityId } = await bringBack(b, { mode });
     for (const file of [old, long, longest]) assert.equal(await read(file), 'as saved');
-    assert.equal((await fsp.stat(old)).mtimeMs, 0);
+    // Windows has no dates before 1970 for Node.js, which takes this one for a year still to come.
+    if (!windows) assert.equal((await fsp.stat(old)).mtimeMs, 0);
     assert.deepEqual((await b.journal.undo(activityId!)).stayed, []);
     assert.deepEqual(await snapshot(b.root), before);
   }

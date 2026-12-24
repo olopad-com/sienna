@@ -133,7 +133,7 @@ test('copy: the notes of a folder below come along, and one that reads these not
   const memory = (folder: string): string => path.join(b.data(folder), 'memory');
   await fsp.mkdir(path.join(from, 'tower'), { recursive: true });
   await fsp.mkdir(memory(path.join(from, 'kiosk')), { recursive: true });
-  await fsp.writeFile(path.join(memory(path.join(from, 'kiosk')), 'screen.md'), `The screen is in ${from}/kiosk/ui\n`);
+  await fsp.writeFile(path.join(memory(path.join(from, 'kiosk')), 'screen.md'), `The screen is in ${path.join(from, 'kiosk')}/ui\n`);
   const config = JSON.parse(await read(b.library.at.configFile));
   config.projects[path.join(from, 'tower')] = {};
   await fsp.writeFile(b.library.at.configFile, JSON.stringify(config));

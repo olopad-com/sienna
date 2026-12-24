@@ -437,7 +437,7 @@ test('a backup goes on when files go, grow or can’t be read meanwhile, and say
   await b.look();
   const { projects } = await previewRestore(b.library, file);
   await restore(b.library, b.journal, { file, targets: projects.map((one) => ({ projectId: one.id, folder: one.suggestedFolder!, include: true })), personal: false, settings: false, mode: 'add' });
-  assert.deepEqual((await fsp.readdir(at(''))).sort(), ['grows-large.txt', 'grows.txt']);
+  assert.deepEqual((await fsp.readdir(at(''))).sort(), canLock ? ['grows-large.txt', 'grows.txt'] : ['closed', 'grows-large.txt', 'grows.txt', 'locked.txt']);
   assert.deepEqual([await read(at('grows.txt')), await read(at('grows-large.txt')) === `${large} and more`], ['as it was and more', true], 'as they were when their turn came');
 
   // Where nothing can be written it ends, too, and leaves nothing behind.
