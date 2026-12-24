@@ -274,6 +274,13 @@ test('lists what the person wrote, and where steps failed', async (t) => {
   assert.deepEqual([prompts, opening], [2, asks[0]?.text]);
 });
 
+let date = Math.ceil(Date.now() / 1000);
+/** With a date of its own. The clock that Windows dates files by ticks every 16 ms, and within one tick two texts of the same length look the same. */
+const rewrite = (file: string, text: string | Buffer): void => {
+  fs.writeFileSync(file, text);
+  fs.utimesSync(file, ++date, date);
+};
+
 test('shows what is said in a conversation at once, without reading everything again', async (t) => {
   const { library, code } = await bench(t);
   const id = folderName(code('tide-clock'));
@@ -297,7 +304,7 @@ test('shows what is said in a conversation at once, without reading everything a
   // Nor do length and end tell when a word further up is another one.
   await fsp.writeFile(file, `${JSON.stringify(said)}\n${JSON.stringify({ ...said, message: { role: 'assistant', content: [{ type: 'text', text: 'tide '.repeat(200) }] } })}\n`);
   const long = await library.transcript(id, sessionId, 0);
-  await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('And the moon?', 'And the boat?'));
+  rewrite(file, (await fsp.readFile(file, 'utf8')).replace('And the moon?', 'And the boat?'));
   await library.scan();
   assert.ok(library.unread().some((one) => one.sessionId === sessionId), 'for searching, too');
   const edited = await library.transcript(id, sessionId, 0);
@@ -322,7 +329,7 @@ test('a conversation that is written anew at the very moment it is read comes ri
   await fsp.appendFile(file, said('One more'));
   const { createReadStream, openSync } = fs;
   const stream = mock.method(fs, 'createReadStream', (...args: Parameters<typeof createReadStream>) => {
-    fs.writeFileSync(file, other);
+    rewrite(file, other);
     return createReadStream(...args);
   });
   const { total } = await library.transcript(id, sessionId, 0);
@@ -330,17 +337,17 @@ test('a conversation that is written anew at the very moment it is read comes ri
   assert.equal(total, 400);
   // While all of it is read once more: the start of one text, and the end of another that is as long.
   const [buoys, boats] = ['Buoy', 'Boat'].map((word) => Buffer.from(Array.from({ length: 400 }, (_, i) => said(`${word} ${i}`)).join(''))) as [Buffer, Buffer];
-  await fsp.writeFile(file, buoys);
+  rewrite(file, buoys);
   let times = 0;
   const halves = mock.method(fs, 'createReadStream', (...args: Parameters<typeof createReadStream>) => {
     if (times++) return createReadStream(...args);
-    fs.writeFileSync(file, boats);
+    rewrite(file, boats);
     return Readable.from([buoys.subarray(0, 40_000), boats.subarray(40_000)]) as unknown as fs.ReadStream;
   });
   await library.transcript(id, sessionId, 0);
   halves.mock.restore();
   assert.ok((await library.asks(id, sessionId)).every((ask) => ask.text.startsWith('Boat')));
-  await fsp.writeFile(file, other);
+  rewrite(file, other);
   await library.transcript(id, sessionId, 0);
   // While its messages are read it is empty for a moment.
   const empty = `${file}.empty`;

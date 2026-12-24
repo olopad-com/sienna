@@ -36,8 +36,9 @@ const placeOf = (o: Opened, word: string): Promise<[number, number]> => o.page.e
 }, word);
 const found = async (o: Opened): Promise<string> => (await o.page.locator('main .find .count').textContent()) ?? '';
 const lineOf = (text: string): number => Number(/line (\d+)/.exec(text)?.[1]);
-/** To so many pixels from the top, or so much of all there is. */
-const scroll = (o: Opened, to: number | string): Promise<void> => o.page.evaluate((to) => {
+/** To so many pixels from the top, or so much of all there is. The editor goes to a match a frame after it is marked, which has to come first. */
+const scroll = (o: Opened, to: number | string): Promise<void> => o.page.evaluate(async (to) => {
+  for (let i = 0; i < 2; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
   const box = document.querySelector('main .text > div')!.shadowRoot!.querySelector('.cm-scroller')!;
   box.scrollTop = typeof to === 'number' ? to : ((box.scrollHeight - box.clientHeight) * parseFloat(to)) / 100;
 }, to);

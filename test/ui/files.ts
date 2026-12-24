@@ -5,7 +5,7 @@ import path from 'node:path';
 import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
-import { button, data, drag, files, focused, heading, nav, pads, row, search, show, there, tile, until, wayTo, withTalk, type Scenario } from './steps.ts';
+import { button, data, drag, files, focused, heading, nav, pads, row, search, show, tile, until, wayTo, withTalk, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -367,6 +367,7 @@ export const fileScenarios: Scenario[] = [
     };
     await press();
     await o.page.mouse.move(page.x - 40, page.y + 100, { steps: 3 });
+    await until('the page has the keyboard again', async () => !(await held()));
     await o.page.keyboard.press('ArrowLeft');
     await viewer.getByRole('heading', { name: 'd.mp4' }).waitFor();
     await o.page.keyboard.press('ArrowRight');
@@ -613,8 +614,8 @@ export const fileScenarios: Scenario[] = [
       const copy = path.join(o.root, `copy-${i}.txt`);
       await o.answer(copy);
       await button(o, 'Save a copy').click();
-      await until('the copy', () => there(copy));
-      assert.equal(await fsp.readFile(copy, 'utf8'), `${words}\n`);
+      // On Windows it can't be read while it is being written.
+      await until('the copy', async () => (await fsp.readFile(copy, 'utf8').catch(() => '')) === `${words}\n`);
     }
 
     await row(o, '.credentials.json').click();
