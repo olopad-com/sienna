@@ -91,7 +91,7 @@
     <button class="button quiet icon" title="Copy the text" aria-label="Copy the text" onclick={() => void host.copy(raw ? source : body.trim()).then(() => store.say({ text: 'Copied' }))}><Copy size={18} /></button>
     <button class="button quiet icon" title="Show in folder" aria-label="Show in folder" onclick={() => void store.attempt(() => host.show(note.path))}><FolderOpen size={18} /></button>
     <button class="button quiet icon" title="Remove" aria-label="Remove" onclick={() => (store.question = {
-      title: 'Remove this note?', text: `Claude will no longer know “${note.title}”. You can bring it back under Changes.`, yes: 'Remove note', run: () => store.remove(projectId, { note: note.file }) })}><Trash size={18} /></button>
+      title: 'Remove this note?', text: `Claude will no longer know “${note.title}”. You can bring it back under Changes.`, yes: 'Remove note', doing: 'Removing', run: () => store.remove(projectId, { note: note.file }) })}><Trash size={18} /></button>
   </Head>
   {#key raw}
     <article class="k-{kind.tone}" {@attach showFound(store.query)} {@attach readingKeys()}>

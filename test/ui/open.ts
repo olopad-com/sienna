@@ -14,6 +14,8 @@ export interface Opened {
   complaints: string[];
   /** Answers the next system dialog, which a test can't click. */
   answer: (path: string | null) => Promise<void>;
+  /** Opens it again after it was closed, on the same files. */
+  again: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -36,25 +38,32 @@ export async function open(options: { width?: number; height?: number; prepare?:
   const hidden = process.platform === 'linux' && !process.env.SIENNA_SHOW ? ['--ozone-platform=headless', '--ozone-override-screen-size=2600,1500'] : [];
   // Set by VS Code's terminal, and it would turn Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...inherited } = process.env as Record<string, string>;
-  const app = await _electron.launch({
-    ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
-  });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(15_000); // A slow computer is no fault. What never happens still fails.
   const complaints: string[] = [];
-  page.on('console', (message) => ['error', 'warning'].includes(message.type()) && complaints.push(message.text()));
-  page.on('pageerror', (error) => complaints.push(error.message));
-  await page.waitForSelector('section [data-row], main h1');
-  return {
-    app, page, sample, root, complaints,
-    answer: (file) => app.evaluate(({ dialog }, answer) => {
+  const launch = async (): Promise<Pick<Opened, 'app' | 'page'>> => {
+    const app = await _electron.launch({
+      ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
+    });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(15_000); // A slow computer is no fault. What never happens still fails.
+    page.on('console', (message) => ['error', 'warning'].includes(message.type()) && complaints.push(message.text()));
+    page.on('pageerror', (error) => complaints.push(error.message));
+    await page.waitForSelector('section [data-row], main h1');
+    return { app, page };
+  };
+  const opened: Opened = {
+    ...(await launch()), sample, root, complaints,
+    answer: (file) => opened.app.evaluate(({ dialog }, answer) => {
       dialog.showOpenDialog = () => Promise.resolve({ canceled: answer === null, filePaths: answer === null ? [] : [answer] });
       dialog.showSaveDialog = () => Promise.resolve({ canceled: answer === null, filePath: answer ?? '' });
     }, file),
+    again: async () => void Object.assign(opened, await launch()),
     close: async () => {
-      await app.close().catch(() => undefined); // It may have closed itself.
+      // Without its window, it asks nothing.
+      await opened.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((one) => one.destroy())).catch(() => undefined);
+      await opened.app.close().catch(() => undefined); // It may have closed itself.
       await fsp.rm(root, { recursive: true, force: true });
       process.off('exit', tidy);
     },
   };
+  return opened;
 }

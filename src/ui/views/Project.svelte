@@ -75,7 +75,7 @@
     {#if !project.running.length && !project.sharedWith.length}
       <button class="button quiet icon" title="Remove everything Claude keeps for this project" aria-label="Remove everything Claude keeps for this project" onclick={() => (store.question = {
         title: `Remove everything about ${name}?`, text: `${count(project.notes, 'note')}, ${count(project.conversations, 'conversation')} and ${count(project.files ?? 0, 'scratchpad file')}. The project folder itself is not touched. You can bring them back under Changes.`,
-        yes: 'Remove everything', run: () => store.remove(projectId, 'project') })}><Trash size={18} /></button>
+        yes: 'Remove everything', doing: 'Removing', run: () => store.remove(projectId, 'project') })}><Trash size={18} /></button>
     {/if}
   </Head>
   <article>
@@ -95,7 +95,7 @@
     {/if}
 
     <div class="actions">
-      <button class="button primary" onclick={() => store.open({ at: 'carry', projectId })}>{#if lost}<Reconnect size={18} />Reconnect{:else}<Carry size={18} />Carry to another folder{/if}</button>
+      <button class="button primary" onclick={() => store.open({ at: 'carry', projectId })}>{#if lost}<Reconnect size={18} />Reconnect{:else}<Carry size={18} />Copy or move to another folder{/if}</button>
       <button class="button" onclick={() => store.open({ at: 'backup', scope: { kind: 'project', projectId } })}><Archive size={18} />Back up</button>
       {#if project.folder && !lost}<button class="button" onclick={() => show(project.folder ?? '')}><FolderOpen size={18} />Open folder</button>{/if}
       {#if lost}<button class="button quiet" onclick={() => void store.setQuiet(projectId, !store.quiet.has(projectId))}>{store.quiet.has(projectId) ? 'Remind me about this' : 'Stop reminding me'}</button>{/if}

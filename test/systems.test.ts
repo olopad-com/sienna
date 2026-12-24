@@ -131,7 +131,7 @@ test('files whose names Windows refuses are left out, and it says so', async (t)
   const to = b.code('river-map');
   const { detail } = await restore(b.library, b.journal, back(file, project.id, to));
   assert.deepEqual((await fsp.readdir(path.join(b.data(to), session, 'tool-results'))).sort(), ['.hidden', 'console.txt']);
-  assert.match(detail, /^2 files added\. 6 files were left out, because Windows doesn’t allow their names$/);
+  assert.match(detail, /^2 files added\. 6 files or folders were left out, because Windows doesn’t allow their names$/);
 });
 
 test('a junction is copied as one, which needs no administrator', async (t) => {

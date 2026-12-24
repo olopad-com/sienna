@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
 import { bench, openLibrary, read, snapshot, there, type Bench } from './help.ts';
@@ -26,21 +27,25 @@ const entries = (file: string): Promise<string[]> => new Promise((resolve, rejec
   zip.on('error', reject);
 }));
 
+/** Another computer: same tools, nothing stored yet, and a different person. */
+async function another(t: TestContext) {
+  const b = await bench(t);
+  const home = path.join(path.dirname(b.root), 'home', 'bruno');
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CLAUDE_CODE_TMPDIR: path.join(path.dirname(b.root), 'bruno-temp') };
+  await fsp.mkdir(home, { recursive: true });
+  return { home, env, journal: b.journal, library: await openLibrary({ ...b, root: path.dirname(b.root), home, env, configDir: env.CLAUDE_CONFIG_DIR }) };
+}
+
 test('a full backup restores on another computer with another home folder', async (t) => {
   const here = await bench(t);
   const file = await save(here);
   assert.ok(!(await fsp.readFile(file)).includes('credentials'), 'credentials are not even mentioned');
 
-  const there_ = await bench(t);
-  // The other computer: same tools, nothing stored yet, and a different person.
-  const home = path.join(path.dirname(there_.root), 'home', 'bruno');
-  const env = { HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CLAUDE_CODE_TMPDIR: path.join(path.dirname(there_.root), 'bruno-temp') };
-  await fsp.mkdir(home, { recursive: true });
-  const library = await openLibrary({ ...there_, root: path.dirname(there_.root), home, env, configDir: env.CLAUDE_CONFIG_DIR });
+  const { home, env, journal, library } = await another(t);
   const preview = await previewRestore(library, file);
   const targets = preview.projects.map((one) => ({ projectId: one.id, folder: one.suggestedFolder!, include: true }));
   assert.ok(targets.every((one) => one.folder.startsWith(home)));
-  await restore(library, there_.journal, { file, targets, personal: true, settings: true, mode: 'add' });
+  await restore(library, journal, { file, targets, personal: true, settings: true, mode: 'add' });
   await library.scan();
   for (const project of library.projects) await library.files(project.id);
 
@@ -57,6 +62,51 @@ test('a full backup restores on another computer with another home folder', asyn
   const restored = library.conversations(folderName(tide))[0]!;
   assert.equal(await read(restored.path), await read(original.path), 'transcripts arrive byte for byte');
   assert.ok(Math.abs(restored.modified - original.modified) < 2000, 'and keep their dates');
+});
+
+test('whatever is in a backup comes back, also links on their own, empty folders and what a conversation needs', async (t) => {
+  const b = await bench(t);
+  const id = folderName(b.code('tide-clock'));
+  const { sessionId, scratchpad } = b.library.conversations(id).find((one) => one.scratchpad)!;
+  const gone = randomUUID();
+  const write = async (...parts: string[]): Promise<void> => (await fsp.mkdir(path.join(...parts, '..'), { recursive: true }), fsp.writeFile(path.join(...parts), 'something'));
+  await write(scratchpad!, 'clone.git', 'HEAD');
+  // Git takes a folder for a repository only when it has these, which can well be empty.
+  const empty = [path.join('clone.git', 'refs', 'heads'), path.join('clone.git', 'objects', 'info'), path.join('node_modules', 'tool', 'cache')];
+  for (const one of empty) await fsp.mkdir(path.join(scratchpad!, one), { recursive: true });
+  await write(scratchpad!, 'node_modules', 'tool', 'cli.js');
+  const links = process.platform === 'win32' ? [] : [[path.join('node_modules', '.bin', 'tool'), '../tool/cli.js'], [path.join('only links', 'head'), '../clone.git/HEAD']] as const;
+  for (const [at, target] of links) {
+    await fsp.mkdir(path.dirname(path.join(scratchpad!, at)), { recursive: true });
+    await fsp.symlink(target, path.join(scratchpad!, at));
+  }
+  await write(b.configDir, 'file-history', sessionId, 'words@v1');
+  await write(b.configDir, 'tasks', sessionId, '1.json');
+  // Its conversation was deleted, its scratchpad is still here.
+  await write(path.dirname(path.dirname(scratchpad!)), gone, 'scratchpad', 'left.txt');
+  await write(b.configDir, 'file-history', gone, 'words@v1');
+  await b.look();
+
+  for (const scratchpads of [true, false]) {
+    const file = path.join(path.dirname(b.root), 'test.sienna');
+    const { detail } = await backup(b.library, { ...everything, scratchpads }, file, 'test');
+    const { env, journal, library } = await another(t);
+    const { projects } = await previewRestore(library, file);
+    const targets = projects.map((one) => ({ projectId: one.id, folder: one.suggestedFolder!, include: true }));
+    const restored = await restore(library, journal, { file, targets, personal: true, settings: false, mode: 'add' });
+    assert.equal(/^[\d,]+ files/.exec(restored.detail)?.[0], /^[\d,]+ files/.exec(detail)?.[0], 'as many files as it has');
+    for (const kind of ['file-history', 'tasks']) assert.deepEqual(await fsp.readdir(path.join(env.CLAUDE_CONFIG_DIR, kind)), [sessionId], kind);
+    const place = path.join(library.at.tempRoots[0]!, folderName(targets.find((one) => one.projectId === id)!.folder));
+    assert.equal(await there(place), scratchpads);
+    if (!scratchpads) continue;
+    assert.ok(await there(path.join(place, gone, 'scratchpad', 'left.txt')));
+    for (const one of empty) assert.deepEqual(await fsp.readdir(path.join(place, sessionId, 'scratchpad', one)), [], one);
+    for (const [at, target] of links) assert.equal(await fsp.readlink(path.join(place, sessionId, 'scratchpad', at)), target);
+    assert.deepEqual((await journal.undo(restored.activityId!)).stayed, []);
+    assert.equal(await there(place), false, 'and all of it goes again');
+  }
+  const { conversations } = await backupSizes(b.library, everything);
+  assert.ok(conversations.files >= 5, 'what a conversation needs is counted with it');
 });
 
 test('leaves sign-in data out, wherever it lies', async (t) => {
@@ -183,6 +233,11 @@ test('a forged backup cannot write outside its place', async (t) => {
   await fsp.writeFile(file, Buffer.from(bytes.toString('latin1').replaceAll('/xx/xx/xx/evil', '/../../../evil'), 'latin1'));
   const before = await snapshot(b.root);
   await restore(b.library, b.journal, { file, targets: [{ projectId: id, folder: b.code('tide-clock'), include: true }], personal: false, settings: true, mode: 'add' }).catch(() => undefined);
+  assert.deepEqual(await snapshot(b.root), before);
+  // Nor by the names of its empty folders.
+  const folders = [`projects/${id}/../../../evil`, `projects/${id}//evil`, '../evil', '/tmp/evil', 'projects/other/evil/x', 'personal/hooks/evil', `projects/${id}/memory/evil`, 7, null];
+  const file2 = await forged(b, [], { ...manifest, links: [], folders });
+  await restore(b.library, b.journal, { file: file2, targets: [{ projectId: id, folder: b.code('tide-clock'), include: true }], personal: true, settings: true, mode: 'add' });
   assert.deepEqual(await snapshot(b.root), before);
 
   const bad = { ...manifest, projects: [{ ...project, id: '../../up' }] };

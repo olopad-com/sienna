@@ -1,9 +1,10 @@
 /** Undoing, at the person's request or after Sienna was cut off, but never under an open session. */
 import path from 'node:path';
+import { isFolder } from './files.ts';
 import { ancestors, type Change, type Journal } from './journal.ts';
 import type { ClaudeLibrary } from './library.ts';
 import { anyCase, folderName, memoryRoot, shortScratchpadName } from './paths.ts';
-import type { Activity, Recovered, RunningSession } from './types.ts';
+import type { Activity, Recovered, RunningSession, Undone } from './types.ts';
 
 /** What an open session keeps writing to. */
 function inUse(library: ClaudeLibrary, { sessionId, cwd }: RunningSession): string[] {
@@ -27,7 +28,9 @@ const guard = (library: ClaudeLibrary) => async (change: Change): Promise<void> 
   }
   if (change.state !== 'done') return;
   // Someone may have linked another project to a memory that this would take away, with Sienna or by hand.
-  const leaving = new Set(change.brought().map(anyCase));
+  const back = new Set<string>();
+  for (const one of change.steps) if (one.op === 'move' && one.to.startsWith(change.folder) && (await isFolder(one.to))) back.add(anyCase(one.from));
+  const leaving = new Set(change.brought().map(anyCase).filter((one) => !back.has(one))); // What was set aside from there comes back, and is read again.
   const ours = new Set(change.links().map(anyCase));
   for (const { id, link, chain } of await library.memoryLinks()) {
     const [reader, read] = [ancestors(anyCase(link)), ancestors(anyCase(chain[0] ?? ''))];
@@ -36,9 +39,10 @@ const guard = (library: ClaudeLibrary) => async (change: Change): Promise<void> 
   }
 };
 
-export const undoChange = (library: ClaudeLibrary, journal: Journal, id: string): Promise<string[]> => journal.undo(id, guard(library));
+export const undoChange = (library: ClaudeLibrary, journal: Journal, id: string): Promise<Undone> => journal.undo(id, guard(library));
 export const listChanges = (library: ClaudeLibrary, journal: Journal): Promise<Activity[]> => journal.list(guard(library));
 export async function recover(library: ClaudeLibrary, journal: Journal): Promise<Recovered[]> {
+  await journal.tidy();
   if (!(await journal.unfinished())) return [];
   // Which files an open session writes to is only known after a look at them.
   await library.scan();

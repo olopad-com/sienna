@@ -138,7 +138,7 @@
 </div>
 {#if store.viewer}<Viewer {...store.viewer} />{/if}
 <Toasts />
-{#if store.question}<Ask question={store.question} />{/if}
+{#key store.question}{#if store.question}<Ask question={store.question} />{/if}{/key}
 
 <style>
   .app { position: relative; height: 100%; display: flex; flex-direction: column; overflow: clip; }

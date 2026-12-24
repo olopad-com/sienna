@@ -1,5 +1,6 @@
 import MarkdownIt, { type Env, type StateCore, type Token } from 'markdown-it';
 import type { Note, ScratchFile } from '../core/types.ts';
+import { lookUp } from '../shared/look-up.ts';
 import { wordFor } from '../shared/sorts.ts';
 import { fileUrl } from './api.svelte.ts';
 
@@ -96,7 +97,7 @@ markdown.renderer.rules.heading_close = (tokens, index) => `</${lower(tokens, in
 const EXTENSIONS: Record<string, string> = { typescript: 'ts', javascript: 'js', python: 'py', shell: 'sh', console: 'sh', shellsession: 'sh', powershell: 'ps1', golang: 'go', rust: 'rs', ruby: 'rb', kotlin: 'kt', csharp: 'cs', markdown: 'md' };
 /** "TypeScript" for `ts`; what nobody knows is said as it was written. */
 export function languageWord(name: string): string {
-  const extension = EXTENSIONS[name.toLowerCase()] ?? name.toLowerCase();
+  const extension = lookUp(EXTENSIONS, name.toLowerCase()) ?? name.toLowerCase();
   if (!extension || extension === 'text' || extension === 'txt' || extension === 'plaintext') return '';
   const word = wordFor({ file: `x.${extension}`, area: 'scratchpad', look: 'text' });
   return extension === 'sh' || extension === 'bash' || extension === 'zsh' ? 'Shell' : word === 'Plain text' ? name : word;

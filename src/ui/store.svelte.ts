@@ -32,6 +32,8 @@ export interface Toast {
   text: string;
   detail?: string;
   failed?: boolean;
+  /** Until it is closed: nobody was looking when it happened. */
+  stays?: boolean;
   action?: { label: string; run: () => void; /** Not offered on the page it leads to. */ to?: View['at'] };
 }
 
@@ -39,7 +41,12 @@ export interface Question {
   title: string;
   text: string;
   yes: string;
+  /** What the other button says, and does. */
+  no?: string;
+  refuse?: () => void;
   run: () => Promise<void>;
+  /** What goes on once the answer is yes, when that changes files. */
+  doing?: string;
 }
 
 type Lists = Awaited<ReturnType<typeof service.browse>>;
@@ -71,6 +78,8 @@ interface Step {
 
 /** The project and the conversation a page is about, if any. */
 const whereOf = (view: View): { projectId?: string | null; sessionId?: string | null } => (view.at === 'files' ? view.place : 'projectId' in view ? view : {});
+/** Windows with room for the list or the page, but not for both: as in App.svelte. */
+const ONE_AT_A_TIME = '(max-width: 860px)';
 const sameView = (a: View, b: View): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 class Store {
@@ -97,6 +106,14 @@ class Store {
   toasts = $state<Toast[]>([]);
   question = $state.raw<Question | null>(null);
   progress = $state.raw<Progress | null>(null);
+  /** What is being changed, in the order it was asked for: files are changed one thing after the other. */
+  #doing = $state.raw<string[]>([]);
+  /** A change goes on that was begun in a window that is closed now. */
+  #earlier = $state(false);
+  busy = $derived(this.#doing[0] ?? (this.#earlier ? 'Finishing what you started before you closed the window' : null));
+  /** How many parts of the page show how far it is. */
+  watched = $state(0);
+  #closing = false;
   indexed = $state.raw({ done: 0, total: 0 });
   update = $state.raw<{ version: string } | null>(null);
   /** Goes up whenever what is on disk has changed. */
@@ -134,15 +151,25 @@ class Store {
     on('escape', () => {
       if (document.activeElement instanceof HTMLIFrameElement) this.viewer = null;
     });
+    on('ended', () => void this.#told().then(() => this.refresh()));
+    on('closing', () => {
+      if (!this.busy) return void host.close(true);
+      this.#closing = true;
+      this.question = {
+        title: 'Sienna isn’t finished yet', text: `${this.busy}. If you close the window, that goes on without it, and Sienna tells you how it went when you open it again.`,
+        yes: 'Close the window', run: () => host.close(true), no: 'Keep it open', refuse: () => this.#stay(),
+      };
+    });
     this.info = await host.info();
     this.library = await service.scan();
     void this.#recovered();
+    void this.#told();
     const first = this.lost[0] ?? this.projects[0];
     if (first) this.view = { at: 'project', projectId: first.id };
     await this.look();
     void host.update().then((found) => (this.update = found), () => undefined);
     window.addEventListener('focus', () => void this.refresh(true));
-    setInterval(() => document.visibilityState === 'visible' && !this.progress && void this.refresh(), 20_000);
+    setInterval(() => document.visibilityState === 'visible' && !this.busy && void this.refresh(), 20_000);
   }
 
   async #recovered(): Promise<void> {
@@ -150,6 +177,31 @@ class Store {
       if (error === null) this.say({ text: 'A change was cut off half-way, so everything was put back', detail: title });
       else this.say({ text: `Cut off half-way: ${title}`, detail: error, failed: true, action: { label: 'Open Changes', to: 'changes', run: () => this.open({ at: 'changes' }) } });
     }
+  }
+
+  /** How changes ended whose window was closed before. */
+  async #told(): Promise<void> {
+    const { running, ended } = await host.earlier();
+    this.#earlier = running;
+    this.#rest();
+    for (const { method, answer } of ended) {
+      if (!answer.ok) this.say({ text: 'This went wrong after you closed the window', detail: answer.error, failed: true });
+      else if (answer.value && typeof answer.value === 'object' && 'title' in answer.value) this.done(answer.value as Outcome, true);
+      else if (method !== 'forget') this.say({ text: method === 'undo' ? 'Undone' : 'Conversation saved', stays: true });
+    }
+  }
+  /** The window stays open. Asked to close again, it asks again. */
+  #stay(): void {
+    this.#closing = false;
+    void host.close(false);
+  }
+  /** When nothing goes on any more, there is no reason left to ask. */
+  #rest(): void {
+    if (this.busy) return;
+    this.progress = null;
+    if (!this.#closing) return;
+    this.question = null;
+    this.#stay();
   }
 
   /** Reads the disk again. Says nothing when nothing changed. */
@@ -327,26 +379,53 @@ class Store {
     } catch (error) {
       this.fail(error);
       return undefined;
-    } finally {
-      this.progress = null;
     }
+  }
+  /** The same for what changes files. It is on screen for as long as it takes, on every page. */
+  async work<T>(doing: string, run: () => Promise<T>): Promise<T | undefined> {
+    this.#doing = [...this.#doing, doing];
+    const result = await this.attempt(run);
+    this.#doing = this.#doing.toSpliced(this.#doing.indexOf(doing), 1);
+    this.#rest();
+    return result;
+  }
+  /** A change with a page of its own, which shows how it ended. The person may have left it by then, and is told where they are now. */
+  async change(doing: string, run: () => Promise<Outcome>): Promise<Outcome | undefined> {
+    const { view } = this;
+    const outcome = await this.work(doing, run);
+    if (!outcome) return undefined;
+    const left = view !== this.view;
+    if (left) {
+      await this.refresh();
+      this.settle();
+    }
+    if (left || (this.listing && matchMedia(ONE_AT_A_TIME).matches)) this.done(outcome);
+    return left ? undefined : outcome;
   }
 
   /** True once it is undone. */
   async undo(id: string, what: string): Promise<boolean> {
-    const done = await this.attempt(async () => {
-      const stayed = (await service.undo(id)).map((file) => file.split(/[\\/]/).at(-1) ?? '');
+    const done = await this.work(`Undoing “${what}”`, async () => {
+      const { stayed, aside } = await service.undo(id);
       await this.refresh();
       this.settle();
-      const names = stayed.length > 3 ? `${stayed.slice(0, 2).join(', ')} and ${stayed.length - 2} more` : stayed.join(', ');
-      this.say({ text: 'Undone', detail: stayed.length ? `${what}. Changed since, so left where it is: ${names}` : what });
+      const named = (files: string[]): string => {
+        const names = files.map((file) => file.split(/[\\/]/).at(-1) ?? '');
+        return names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ');
+      };
+      const left = [
+        ...(stayed.length ? [`Changed since, so left where it is: ${named(stayed)}`] : []),
+        ...(aside.length ? [`Newer, but the earlier one has its place again, so it is kept with this change: ${named(aside)}`] : []),
+      ];
+      this.say({ text: 'Undone', detail: [what, ...left].join('. ') });
       return true;
     });
     return done === true;
   }
-  done(outcome: Outcome): void {
-    const { activityId: id } = outcome;
-    this.say({ text: outcome.title, detail: outcome.detail, ...(id ? { action: { label: 'Undo', run: () => void this.undo(id, outcome.title) } } : {}) });
+  done(outcome: Outcome, stays = false): void {
+    const { activityId: id, file } = outcome;
+    const action = id ? { label: 'Undo', run: () => void this.undo(id, outcome.title) } : file ? { label: 'Show', run: () => void this.attempt(() => host.show(file)) } : null;
+    this.say({ text: outcome.title, detail: outcome.detail, stays, ...(action && { action }) });
   }
   /** After a change, whatever was open may be gone. */
   settle(): void {

@@ -399,7 +399,7 @@
     { name: 'Save as Markdown', icon: Save, run: () => void save() },
     { name: 'Back up', icon: Archive, run: () => store.open({ at: 'backup', scope: { kind: 'session', projectId, sessionId } }) },
     { name: 'Show in folder', icon: FolderOpen, run: () => void store.attempt(() => host.show(conversation?.path ?? '')) },
-    { name: 'Remove', icon: Trash, run: () => running ? store.fail(new Error('This conversation is open in Claude Code. Close it first.')) : (store.question = { title: 'Remove this conversation?', text: `“${conversation?.title}” and its scratchpad files. You can bring them back under Changes.`, yes: 'Remove conversation', run: () => store.remove(projectId, { session: sessionId }) }) },
+    { name: 'Remove', icon: Trash, run: () => running ? store.fail(new Error('This conversation is open in Claude Code. Close it first.')) : (store.question = { title: 'Remove this conversation?', text: `“${conversation?.title}” and its scratchpad files. You can bring them back under Changes.`, yes: 'Remove conversation', doing: 'Removing', run: () => store.remove(projectId, { session: sessionId }) }) },
   ]);
 </script>
 

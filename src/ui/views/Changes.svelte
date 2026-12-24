@@ -28,7 +28,7 @@
             {#if item.undoable}<button class="button on-raised" onclick={() => void store.undo(item.id, item.title).then(() => round++)}>Undo</button>{/if}
             {#if !item.unfinished}
               <button class="button quiet" onclick={() => (store.question = {
-                title: 'Forget this change?', text: forgetting(item), yes: 'Forget it',
+                title: 'Forget this change?', text: forgetting(item), yes: 'Forget it', doing: 'Deleting',
                 run: async () => { await service.forget(item.id); round++; } })}>Forget{item.bytes ? `, frees ${formatBytes(item.bytes)}` : ''}</button>
             {/if}
           </li>

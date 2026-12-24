@@ -50,10 +50,12 @@ Sienna works with the files Claude Code keeps on this computer. Chats on claude.
 | | Choose it when | What happens |
 | --- | --- | --- |
 | **Move** | You renamed or moved the folder | Notes, conversations, scratchpad and settings go to the new folder. Sub-folders too. |
-| **Copy** | A new project starts from this one | Both have the notes, and each goes its own way from then on. |
+| **Copy** | A new project starts from this one | The new folder gets what you tick: notes, conversations, settings. Each goes its own way from then on. Folders that share one memory go on sharing it, unless you tick the notes. Copy again later, and only what is new comes along. |
 | **Share** | Two folders are really one project | One memory for both. What Claude learns in one, it knows in the other. |
 
 Close Claude Code in that project before moving it. Sienna checks, and refuses while a session is open.
+
+A change that takes longer shows how far it is, on every page. If you close the window before it is done, Sienna finishes it and tells you how it went the next time you open it.
 
 ## Good to know
 

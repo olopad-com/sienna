@@ -2,11 +2,15 @@
   import { backdropDismiss } from '../backdrop-dismiss.ts';
   import { read } from '../reading-keys.ts';
   import { store, type Question } from '../store.svelte.ts';
+  import Progress from './Progress.svelte';
 
   let { question }: { question: Question } = $props();
   let working = $state(false);
   const close = (): void => {
-    if (!working) store.question = null;
+    if (working) return;
+    const { refuse } = question; // Gone with the question.
+    store.question = null;
+    refuse?.();
   };
   /** The keyboard goes back to where it was, or to the title of the page that is open now. */
   const show = (dialog: HTMLDialogElement): (() => void) => {
@@ -19,10 +23,12 @@
   };
 
   async function go(): Promise<void> {
+    const { doing, run } = question;
+    const mine = question;
     working = true;
-    await store.attempt(question.run);
-    working = false;
-    close();
+    await (doing ? store.work(doing, run) : store.attempt(run));
+    // By now, the window may be asking something else.
+    if (store.question === mine) store.question = null;
   }
 </script>
 
@@ -31,8 +37,9 @@
     <h2 id="ask-title">{question.title}</h2>
     <p class="soft">{question.text}</p>
     <footer>
-      <button class="button on-raised" onclick={close} disabled={working}>Cancel</button>
-      <button class="button danger" onclick={go} disabled={working}>{question.yes}</button>
+      {#if working && question.doing}<Progress />{/if}
+      <button class="button on-raised" onclick={close} disabled={working}>{question.no ?? 'Cancel'}</button>
+      <button class={['button', question.no ? 'on-raised' : 'danger']} onclick={go} disabled={working}>{question.yes}</button>
     </footer>
   </div>
 </dialog>

@@ -1,7 +1,9 @@
 /**
  * Stops every kind of change, and every kind of undo, at each single disk
  * operation: once as a passing error, once as if the computer went off. After
- * the next start everything has to be as if nothing had happened.
+ * the next start everything has to be as if nothing had happened, or as if
+ * nothing had been stopped. In kinds that are `far`, the temp folder is on
+ * another drive than Sienna's own files.
  *
  *   npm run test:cuts [-- <kind>]
  */
@@ -14,12 +16,14 @@ import type { TestContext } from 'node:test';
 import { bench, openLibrary, read, snapshot, type Bench } from './help.ts';
 import { backup, restore } from '../src/core/backup.ts';
 import { carry, removeItem } from '../src/core/carry.ts';
+import { remove } from '../src/core/files.ts';
 import { Journal } from '../src/core/journal.ts';
 import { folderName } from '../src/core/paths.ts';
 import type { CarryRequest, Outcome } from '../src/core/types.ts';
 
 const cut = { count: 0, at: Infinity, off: false };
-const operations = ['rename', 'rm', 'cp', 'mkdir', 'writeFile', 'appendFile', 'unlink', 'symlink', 'rmdir', 'utimes'] as const;
+let apart: string | null = null;
+const operations = ['rename', 'rm', 'cp', 'mkdir', 'writeFile', 'appendFile', 'unlink', 'symlink', 'rmdir', 'utimes', 'chmod'] as const;
 for (const name of operations) {
   const real = fsp[name] as (...args: unknown[]) => Promise<unknown>;
   Object.assign(fsp, { [name]: async (...args: unknown[]) => {
@@ -27,10 +31,24 @@ for (const name of operations) {
     if (cut.count === cut.at || (cut.off && cut.count > cut.at)) {
       // A lock that stays is given up after ten seconds. Nobody has to wait for them here.
       if (name === 'rmdir' && String(args[0]).endsWith('.lock')) fs.utimesSync(String(args[0]), 0, 0);
+      if (name === 'rm') halve(String(args[0]));
       throw Object.assign(new Error(`stopped at ${name}`), { code: 'EIO' });
     }
+    const [there, here] = args.map((one) => apart !== null && String(one).startsWith(apart));
+    if (name === 'rename' && there !== here) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
     return real(...args);
   } });
+}
+/** Deleting a folder takes a while, and is most often stopped in the middle of it. */
+function halve(folder: string): void {
+  const files = fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(folder, { withFileTypes: true, recursive: true }).filter((one) => !one.isDirectory()) : [];
+  for (const one of files.slice(0, files.length / 2)) {
+    try {
+      fs.unlinkSync(path.join(one.parentPath, one.name));
+    } catch {
+      // It lies in a folder that is read-only.
+    }
+  }
 }
 // Waiting for the disk helps when the power fails, which nothing here can tell. On a slow disk it would take most of the time.
 const handle = await fsp.open(import.meta.filename);
@@ -51,13 +69,33 @@ const kinds: Record<string, (b: Bench) => Promise<Outcome>> = {
     const folder = b.code('tide-clock');
     return restore(b.library, b.journal, { file: backupOf(b), targets: [{ projectId: folderName(folder), folder, include: true }], personal: false, settings: true, mode: 'replace' });
   },
+  'move, far': (b) => go(b, 'tide-clock', 'harbour-clock', 'move'),
+  'remove, far': (b) => removeItem(b.library, b.journal, folderName(b.code('tide-clock')), 'project'),
+  'copy, went on': (b) => go(b, 'tide-clock', 'harbour-clock', 'copy'),
+  'remove, went on, far': (b) => removeItem(b.library, b.journal, folderName(b.code('tide-clock')), 'project'),
 };
+const padOf = (library: Bench['library'], folder: string): string => library.conversations(folderName(folder)).find((one) => one.scratchpad)!.scratchpad!;
+/** What is written after the change and before it is undone, beside read-only folders. It has to stay. */
+async function goOn(b: Used, kind: string): Promise<void> {
+  const copied = kind.startsWith('copy') && b.code('harbour-clock');
+  const memory = path.join(b.data(copied || b.code('tide-clock')), 'memory');
+  const pad = copied ? padOf(await openLibrary(b), copied) : b.pad;
+  await fsp.mkdir(memory, { recursive: true });
+  await fsp.mkdir(path.join(pad, 'mod', 'lib@v1', 'later'), { recursive: true }).catch(() => fsp.mkdir(path.join(pad, 'mod', 'later')));
+  for (const file of [path.join(memory, 'mine.md'), path.join(pad, 'mine.txt'), path.join(pad, 'mod', 'mine.txt')]) await fsp.writeFile(file, 'mine');
+  await fsp.appendFile(path.join(memory, 'MEMORY.md'), '- [Mine](mine.md) — later\n');
+  const later = new Date(Date.now() + 60_000);
+  for (const file of [path.join(memory, 'mine.md'), path.join(memory, 'MEMORY.md'), path.join(pad, 'mine.txt'), path.join(pad, 'mod', 'mine.txt')]) await fsp.utimes(file, later, later);
+}
 
 type What = 'change' | 'undo';
 interface Job { kind: string; what: What; at?: number; off?: boolean }
 
 interface Used extends Bench {
   before: Record<string, string>;
+  modes: Record<string, string>;
+  /** The scratchpad of a conversation in `tide-clock`. */
+  pad: string;
   /** Its settings file to the letter. `before` only has what it means. */
   settings: string;
   end: () => Promise<void>;
@@ -69,16 +107,51 @@ async function anew(): Promise<Used> {
   const ends: (() => Promise<void>)[] = [];
   const b = await bench({ after: (end: () => Promise<void>) => ends.push(end) } as unknown as TestContext);
   const folder = b.code('tide-clock');
+  const pad = padOf(b.library, folder);
+  await fsp.mkdir(path.join(pad, 'clone.git', 'refs'), { recursive: true });
+  // As the cache of a package manager has them.
+  await fsp.mkdir(path.join(pad, 'mod', 'lib@v1', 'inner'), { recursive: true });
+  for (const file of ['a.go', 'inner/b.go']) await fsp.writeFile(path.join(pad, 'mod', 'lib@v1', file), 'package a', { mode: 0o444 });
+  for (const one of ['inner', '.']) await fsp.chmod(path.join(pad, 'mod', 'lib@v1', one), 0o555);
+  if (process.platform !== 'win32') await fsp.symlink('clone.git', path.join(pad, 'latest'));
   await backup(b.library, { scope: { kind: 'project', projectId: folderName(folder) }, conversations: true, scratchpads: true, dependencies: true, personal: false }, backupOf(b), '');
-  return { ...b, before: snapshot(b.root), settings: await read(b.library.at.configFile), end: async () => { for (const end of ends) await end(); } };
+  return { ...b, pad, before: snapshot(b.root), modes: modesOf(b.root), settings: await read(b.library.at.configFile), end: async () => { for (const end of ends) await end(); } };
+}
+
+/** Who may do what with each folder. Windows has nothing like it. */
+function modesOf(root: string): Record<string, string> {
+  if (process.platform === 'win32') return {};
+  return Object.fromEntries(Object.entries(snapshot(root)).filter(([, what]) => what === 'folder').map(([name]) => [name, (fs.statSync(path.join(root, name)).mode & 0o7777).toString(8)]));
+}
+
+/** All is back as it was, and what was written later is still there, once. */
+async function checkWentOn(b: Used, after: Record<string, string>, modes: Record<string, string>): Promise<void> {
+  const isList = (name: string): boolean => path.basename(name) === 'MEMORY.md';
+  const isMine = (name: string): boolean => /^mine\.\w+$/.test(path.basename(name));
+  const steady = (all: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(all).filter(([name]) => name in b.before && !isList(name)));
+  assert.deepEqual(steady(after), steady(b.before));
+  assert.deepEqual(Object.fromEntries(Object.entries(modes).filter(([name]) => name in b.modes)), b.modes);
+  const files = Object.keys(after).filter((name) => after[name] !== 'folder');
+  const added = files.filter((name) => !(name in b.before) && !isList(name));
+  assert.deepEqual(added.map((name) => path.basename(name)).sort(), ['mine.md', 'mine.txt', 'mine.txt']);
+  assert.ok(added.every(isMine));
+  for (const name of files.filter(isList)) {
+    const folder = path.dirname(path.join(b.root, name));
+    const notes = [...(await read(path.join(b.root, name))).matchAll(/\]\(([^)]+)\)/g)].map((one) => one[1]!);
+    for (const note of notes) assert.ok(fs.existsSync(path.join(folder, note)), `${name} names ${note}, which is gone`);
+    assert.equal(notes.includes('mine.md'), fs.existsSync(path.join(folder, 'mine.md')), `${name} and mine.md`);
+    assert.equal(new Set(notes).size, notes.length);
+  }
 }
 
 /** One attempt. Without `at` nothing is stopped, and it returns how many operations the change and its undo take. */
 async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise<Record<What, number>> {
+  const wentOn = kind.includes('went on') && what === 'undo';
   const last = (used ??= await anew());
   const b: Bench = { ...last, library: await openLibrary(last), journal: new Journal(path.dirname(last.journal.folder)) };
   const change = (): Promise<Outcome> => kinds[kind]!(b);
   const counts = { change: 0, undo: 0 };
+  apart = kind.includes('far') ? b.temp : null;
   const stopped = async (name: What, work: () => Promise<unknown>): Promise<void> => {
     Object.assign(cut, { count: 0, at, off });
     await work().catch((error: unknown) => {
@@ -91,20 +164,31 @@ async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise
     let id = '';
     if (at === Infinity) await stopped('change', async () => (id = (await change()).activityId ?? ''));
     else if (what === 'undo') id = (await change()).activityId ?? '';
+    if (wentOn) await goOn(last, kind);
     await (what === 'undo' ? stopped('undo', () => b.journal.undo(id)) : stopped('change', change));
 
     for (const file of [b.library.at.configFile, path.join(b.configDir, 'history.jsonl')]) await fsp.rm(`${file}.lock`, { recursive: true, force: true });
     const journal = new Journal(path.dirname(b.journal.folder));
+    await journal.tidy();
     assert.deepEqual((await journal.recover()).filter((one) => one.error !== null), []);
     // Failing before the first step leaves the change as it was made.
     for (const one of await journal.list()) if (one.undoable) await journal.undo(one.id);
     const after = snapshot(b.root);
     // Locks are left behind by a crash, and given up after a while. When removing an empty folder is what fails, that folder stays.
     const left = Object.keys(after).filter((name) => name.endsWith('.lock') || (!(name in last.before) && after[name] === 'folder'));
-    for (const name of left) delete after[name];
+    const modes = modesOf(b.root);
+    for (const name of left) for (const all of [after, modes]) delete all[name];
+    assert.deepEqual((await fsp.readdir(b.journal.folder).catch(() => [])).filter((name) => name.startsWith('.')), []);
+    if (wentOn) {
+      await checkWentOn(last, after, modes);
+      used = null;
+      await last.end();
+      return counts;
+    }
     assert.deepEqual(after, last.before);
+    assert.deepEqual(modes, last.modes);
     // All is as it was. Without these leftovers, and with the settings in their old order, it is so to the letter.
-    for (const extra of [...left.map((name) => path.join(b.root, name)), path.dirname(b.journal.folder)]) await fsp.rm(extra, { recursive: true, force: true });
+    for (const extra of [...left.map((name) => path.join(b.root, name)), path.dirname(b.journal.folder)]) await remove(extra);
     await fsp.writeFile(b.library.at.configFile, last.settings);
     return counts;
   } catch (error) {
@@ -151,7 +235,8 @@ if (process.send) {
       if (error !== undefined) failed++;
       if (job.at) stops[job.kind]!++;
       else {
-        for (const what of ['change', 'undo'] as const) for (const off of [false, true]) for (let at = 1; at <= (counts?.[what] ?? 0); at++) jobs.push({ kind: job.kind, what, at, off });
+        // Up to the undo, there is no difference to the same kind without it.
+        for (const what of job.kind.includes('went on') ? ['undo'] as const : ['change', 'undo'] as const) for (const off of [false, true]) for (let at = 1; at <= (counts?.[what] ?? 0); at++) jobs.push({ kind: job.kind, what, at, off });
         counting--;
         for (const go of idle.splice(0)) go();
       }

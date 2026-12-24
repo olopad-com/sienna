@@ -5,6 +5,7 @@ import { backup, backupSizes, previewRestore, restore } from '../core/backup.ts'
 import { Browser, mayRead } from '../core/browse.ts';
 import { carry, planCarry, removeItem } from '../core/carry.ts';
 import { walk, writeWhole } from '../core/files.ts';
+import { inWords } from '../core/in-words.ts';
 import { Journal, SINCE } from '../core/journal.ts';
 import { ClaudeLibrary, splitFrontmatter } from '../core/library.ts';
 import { follow, readText } from '../core/read-text.ts';
@@ -63,6 +64,8 @@ const changed = async <T>(work: () => Promise<T>): Promise<T> => {
 /** Before anything else, put back what was cut off when Sienna or the computer stopped. */
 let recovered: Recovered[] = [];
 const ready = alone(async () => {
+  // Until Claude Code runs there, nothing else says which folder a project was filed under.
+  for (const folder of await journal.folders()) library.remember(folder);
   recovered = await recover(library, journal);
 }).catch(() => undefined);
 
@@ -143,10 +146,13 @@ const api: Service = {
   sessionFiles: (projectId, sessionId) => library.filesOf(projectId, sessionId),
   suggest: (projectId) => library.suggest(projectId),
   planCarry: (request) => planCarry(library, request),
-  carry: (request) => alone(() => changed(() => carry(library, journal, request))),
+  carry: (request) => alone(() => changed(() => carry(library, journal, request, report))),
   remove: (projectId, item) => alone(() => changed(() => removeItem(library, journal, projectId, item))),
   backupSizes: (options) => backupSizes(library, options),
-  backup: (options, to) => alone(() => backup(library, options, to, `Sienna ${version}`, report)),
+  backup: (options, to) => alone(async () => {
+    await library.scan(); // A conversation that began a moment ago belongs in it, too.
+    return backup(library, options, to, `Sienna ${version}`, report);
+  }),
   previewRestore: (file) => previewRestore(library, file),
   restore: (request) => alone(() => changed(() => restore(library, journal, request, report))),
   async activity() {
@@ -172,5 +178,5 @@ port.on('message', ({ data }: { data: { id: number; method: string; args: unknow
       if (!work) throw new Error(`Unknown request: ${data.method}`);
       return work(...data.args);
     })
-    .then((value) => answer({ ok: true, value }), (error: Error) => answer({ ok: false, error: error.message }));
+    .then((value) => answer({ ok: true, value }), (error: unknown) => answer({ ok: false, error: inWords(error) }));
 });

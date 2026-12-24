@@ -32,6 +32,7 @@ import Wrench from '@lucide/svelte/icons/wrench';
 import type { Component } from 'svelte';
 import type { FolderRow, Item, ScratchFile } from '../core/types.ts';
 import { extensionOf, sortOf, wordFor, type FileSort } from '../shared/sorts.ts';
+import { lookUp } from '../shared/look-up.ts';
 
 export type Tone = 'about' | 'index' | 'you' | 'how' | 'where' | 'talk' | 'media' | 'code' | 'log' | 'data' | 'folder' | 'document' | 'asleep' | 'lost' | 'other';
 export type Icon = Component<{ size?: number | string; strokeWidth?: number | string; 'aria-label'?: string }>;
@@ -50,7 +51,7 @@ const NOTES: Record<string, Kind> = {
   index: { tone: 'index', word: 'Read first', icon: Index },
 };
 const PLAIN_NOTE: Kind = { tone: 'document', word: 'Memory note', icon: Document };
-export const noteKind = (type: string): Kind => (Object.hasOwn(NOTES, type) ? NOTES[type]! : PLAIN_NOTE);
+export const noteKind = (type: string): Kind => lookUp(NOTES, type) ?? PLAIN_NOTE;
 export const TALK: Kind = { tone: 'talk', word: 'Conversation', icon: Talk };
 
 export const SORT_KINDS: Record<FileSort, Kind> = {

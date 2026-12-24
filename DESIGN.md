@@ -297,7 +297,7 @@ Text lies in a well with line numbers. In a log only what matters is coloured: e
 The old path above the new one, 21px, in Muted Ink except for the part that differs: amber when the old folder is gone, Ink when it is not, Light Sienna for the new one. What travels stands between them in counts ("7 notes", "3 conversations") and, once done, moves down under the new path in 650ms.
 
 ### Dialogs and toasts
-Dialogs only ask before something is deleted. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Toasts leave by themselves unless they report a failure or are being read.
+Dialogs only ask: before something is deleted, and before the window closes while files are being changed. They close on Escape, on Cancel, and on a click whose press and release were both on the backdrop. Toasts leave by themselves unless they report a failure, tell of something that ended while no window was open, or are being read. A change shows how far it is on its own page, and in the corner while any other page is open.
 
 ### Motion
 Colour changes take 160ms, things that arrive 280 to 650ms, all with one fast-out curve. With reduced motion everything is immediate.

@@ -1,6 +1,6 @@
 /** What the interface may ask for. Everything else stays on the other side of the bridge. */
 import type {
-  Activity, Ask, BackupOptions, BackupSizes, Below, CarryPlan, CarryRequest, Conversation, Encoding, FileFilter, FileRef, Folder, Followed, FolderSuggestion, Library, Note, Outcome, Place, Progress, Project, Recovered, RestorePreview, RestoreRequest, ScratchFile, SearchResult, TextPart, Transcript,
+  Activity, Ask, BackupOptions, BackupSizes, Below, CarryPlan, CarryRequest, Conversation, Encoding, FileFilter, FileRef, Folder, Followed, FolderSuggestion, Library, Note, Outcome, Place, Progress, Project, Recovered, RestorePreview, RestoreRequest, ScratchFile, SearchResult, TextPart, Transcript, Undone,
 } from '../core/types.ts';
 
 import type { From, Known } from '../core/read-text.ts';
@@ -48,7 +48,7 @@ export interface ServiceApi {
   /** `newer` counts files written after the change that found no other place when it was undone. */
   activity(): (Activity & { bytes: number; newer: number })[];
   /** Answers with the files it left in place because they changed since. */
-  undo(id: string): string[];
+  undo(id: string): Undone;
   forget(id: string): void;
   exportConversation(projectId: string, sessionId: string, to: string): void;
 }
@@ -66,10 +66,17 @@ export interface AppInfo {
   preferences: Preferences;
 }
 
+/** The answer to a change whose window was closed before it was done. */
+export interface Ended { method: string; answer: Answer }
+
 /** Things only the desktop can do. */
 export interface HostApi {
   info(): AppInfo;
   setPreferences(preferences: Partial<Preferences>): Preferences;
+  /** Changes that were begun in a window that is closed now: whether one still goes on, and how the others ended. Each is told once. */
+  earlier(): { running: boolean; ended: Ended[] };
+  /** The answer to `closing`. */
+  close(sure: boolean): void;
   /** The newer version, or null. Asks GitHub at most once a day. */
   update(): { version: string } | null;
   chooseFolder(title: string, start?: string): string | null;
@@ -94,6 +101,10 @@ export interface Events {
   progress: Progress;
   /** Conversations read so far for searching. */
   indexed: { done: number; total: number };
+  /** The person wants to close the window while files are being changed. */
+  closing: null;
+  /** There is something new to ask `earlier` about. */
+  ended: null;
   /** Escape was pressed, wherever in the window. A PDF keeps its keys from the page around it. */
   escape: null;
 }

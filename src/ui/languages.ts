@@ -1,6 +1,7 @@
 /** Which language a file is in, and its rules, loaded when they are first needed. */
 import { HighlightStyle, StreamLanguage, type Language, type StreamParser } from '@codemirror/language';
 import { highlightCode, tagHighlighter, tags as t, type Tag } from '@lezer/highlight';
+import { lookUp } from '../shared/look-up.ts';
 
 type Loader = () => Promise<Language>;
 const old = (load: () => Promise<StreamParser<unknown>>): Loader => () => load().then((parser) => StreamLanguage.define(parser));
@@ -44,7 +45,7 @@ const NAMES: Record<string, Name> = {
   dockerfile: 'docker', patch: 'diff', rs: 'rust', rb: 'ruby', h: 'c', cc: 'cpp', hpp: 'cpp', cs: 'csharp', kt: 'kotlin', kts: 'kotlin',
 };
 
-const nameFor = (word: string): Name | null => (Object.hasOwn(LANGUAGES, word) ? (word as Name) : (NAMES[word] ?? null));
+const nameFor = (word: string): Name | null => (Object.hasOwn(LANGUAGES, word) ? (word as Name) : (lookUp(NAMES, word) ?? null));
 
 export function languageOf(file: string): Name | null {
   const name = file.slice(file.lastIndexOf('/') + 1).toLowerCase();

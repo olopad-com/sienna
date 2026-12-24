@@ -37,12 +37,10 @@
   async function save(): Promise<void> {
     const day = new Date().toLocaleDateString('sv');
     const what = scope.kind === 'everything' ? 'Claude Code' : scope.kind === 'project' ? store.name(scope.projectId) : (session ?? 'Conversation').slice(0, 60);
-    await store.attempt(async () => {
-      const to = await host.saveAs(`${what} ${day}.sienna`, 'backup');
-      if (!to) return;
-      working = true;
-      saved = await service.backup(options, to);
-    });
+    const to = await store.attempt(() => host.saveAs(`${what} ${day}.sienna`, 'backup'));
+    if (!to) return;
+    working = true;
+    saved = (await store.change(all ? 'Backing up everything' : `Backing up ${what}`, () => service.backup(options, to))) ?? null;
     working = false;
     if (!saved) return;
     await tick();
@@ -53,7 +51,7 @@
 <Head large bind:heading={title} kind={{ tone: 'other', icon: Archive }} title={saved ? saved.title : name} {...scope.kind === 'everything' ? {} : { projectId: scope.projectId }} />
 <article>
   {#if saved}
-    <p class="soft lead">{saved.detail}. Every file was read back and compared with the original.</p>
+    <p class="soft lead">{saved.detail}. The backup was read back and is undamaged.</p>
     <p class="path file">{store.tidy(saved.file ?? '')}</p>
     <p class="soft lead">Keep it somewhere other than this computer. To bring it back, here or on another computer, choose Restore at the top.</p>
   {:else}

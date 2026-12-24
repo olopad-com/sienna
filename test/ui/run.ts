@@ -21,11 +21,12 @@ const RUNNING = '33333333-2222-4333-8444-555555555555';
 const record = (role: 'user' | 'assistant', content: unknown): string => `${JSON.stringify({ type: role, uuid: crypto.randomUUID(), timestamp: '2026-03-14T10:00:00Z', message: { role, content } })}\n`;
 const asked = (id: string, command: string, more = {}): string => record('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command, description: `Step ${id}`, ...more } }]);
 const answered = (id: string, content: string): string => record('user', [{ type: 'tool_result', tool_use_id: id, content }]);
-const muchToBackUp = async (sample: Opened['sample']): Promise<void> => {
+/** So many files of 3 MB. */
+const muchToBackUp = (many: number) => async (sample: Opened['sample']): Promise<void> => {
   const pad = path.join(sample.temp, (await fsp.readdir(sample.temp))[0] ?? '', folderName(sample.code('postcards')), '11111111-2222-4333-8444-555555555555', 'scratchpad');
   await fsp.mkdir(pad, { recursive: true });
   const noise = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7919) % 251));
-  await Promise.all(Array.from({ length: 24 }, (_, i) => fsp.writeFile(path.join(pad, `noise-${i}.txt`), noise)));
+  await Promise.all(Array.from({ length: many }, (_, i) => fsp.writeFile(path.join(pad, `noise-${i}.txt`), noise)));
 };
 const said = (text: string): string => record('assistant', [{ type: 'text', text }]);
 /** A conversation that is open in Claude Code now, and says so until its session file goes. */
@@ -274,7 +275,7 @@ const scenarios: Scenario[] = [
     const to = o.sample.code('river-map');
     await fsp.mkdir(to);
     await nav(o, /^harbour-map/).click();
-    await button(o, 'Carry to another folder').click();
+    await button(o, 'Copy or move to another folder').click();
     assert.ok(await o.page.getByRole('button', { name: 'Choose a folder first' }).isDisabled());
     await o.answer(null);
     await button(o, 'Choose a folder').click();
@@ -284,6 +285,40 @@ const scenarios: Scenario[] = [
     await heading(o, 'harbour-map copied to river-map').waitFor();
     assert.deepEqual((await fsp.readdir(path.join(data(o, 'river-map'), 'memory'))).sort(), (await fsp.readdir(path.join(data(o, 'harbour-map'), 'memory'))).sort());
     await button(o, 'Undo').click();
+    await o.page.getByRole('status').getByText('Undone').waitFor();
+    assert.equal(await there(data(o, 'river-map')), false);
+  }],
+  ['copies only the conversations, and says so on whatever page is open by then', async (o) => {
+    const check = (name: string) => o.page.locator('main label', { hasText: name });
+    const start = async (project: RegExp, to: string): Promise<void> => {
+      await nav(o, project).click();
+      await button(o, 'Copy or move to another folder').click();
+      await o.answer(o.sample.code(to));
+      await button(o, 'Choose a folder').click();
+      await o.page.locator('main .lines li').first().waitFor();
+    };
+    // These two share one memory, and nobody asked to end that.
+    await start(/^field-app/, 'field-notes');
+    await o.page.getByText('go on sharing it').waitFor();
+    assert.equal(await check('Memory notes').getByRole('checkbox').isChecked(), false);
+    await check('Memory notes').click();
+    await o.page.getByText('Copying the notes ends that').waitFor();
+
+    await fsp.mkdir(o.sample.code('river-map'));
+    await start(/^harbour-map/, 'river-map');
+    assert.equal(await check('Memory notes').getByRole('checkbox').isChecked(), true);
+    await check('Memory notes').click();
+    await o.page.locator('main .lines').getByText(/notes? copied/).waitFor({ state: 'detached' });
+    await slow(o, 2500, 'carry');
+    await button(o, 'Copy to river-map').click();
+    await o.page.locator('main').getByRole('progressbar', { name: /^Copying conversation 1 of 1/ }).waitFor();
+    assert.equal(await o.page.getByRole('progressbar').count(), 1);
+    await button(o, 'Changes').click();
+    await o.page.getByRole('progressbar').getByText('Copying harbour-map to river-map').waitFor();
+    await o.page.getByRole('status').getByText('harbour-map’s conversations copied to river-map').waitFor();
+    assert.equal(await o.page.getByRole('progressbar').count(), 0);
+    assert.deepEqual([await there(path.join(data(o, 'river-map'), 'memory')), (await fsp.readdir(data(o, 'river-map'))).filter((one) => one.endsWith('.jsonl')).length], [false, 1]);
+    await o.page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
     await o.page.getByRole('status').getByText('Undone').waitFor();
     assert.equal(await there(data(o, 'river-map')), false);
   }],
@@ -490,38 +525,66 @@ const scenarios: Scenario[] = [
     await fsp.mkdir(folder, { recursive: true });
     await fsp.writeFile(path.join(folder, 'journal.jsonl'), `${JSON.stringify({ id: 'cut', time: Date.now(), title: 'postcards moved to letters', detail: '' })}\n${JSON.stringify({ step: { op: 'move', from, to } })}\n{"step":{"op":"mo`);
   } }],
-  ['closing the window lets a running backup finish', async (o) => {
+  ['a window that is closed while files are being changed asks first, and tells how it went the next time', async (o) => {
     const file = path.join(o.root, 'big.sienna');
+    const asked = o.page.getByRole('dialog', { name: 'Sienna isn’t finished yet' });
+    const closeWindow = (): Promise<unknown> => o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close()).catch(() => undefined);
     await button(o, 'Back up everything').click();
     await o.answer(file);
     await button(o, 'Save backup').click();
     await o.page.getByRole('progressbar').waitFor();
-    assert.equal(await there(file), false, 'it is still busy');
-    const mac = process.platform === 'darwin';
-    const closed = mac ? null : o.app.waitForEvent('close');
-    await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close()).catch(() => undefined);
-    await closed;
-    // On macOS an app stays when its window is closed. Quitting has to wait for the backup just the same.
-    if (mac) await Promise.all([o.app.waitForEvent('close'), o.app.evaluate(({ app }) => app.quit()).catch(() => undefined)]);
+    for (const answer of ['Keep it open', 'Close the window']) {
+      await closeWindow();
+      await asked.getByText(/^Backing up everything\. If you close/).waitFor();
+      assert.equal(await there(file), false, 'it is still busy');
+      const mac = process.platform === 'darwin';
+      const closed = answer === 'Close the window' && !mac ? o.app.waitForEvent('close') : null;
+      await asked.getByRole('button', { name: answer }).click().catch((error) => { if (!closed) throw error; });
+      if (answer === 'Keep it open') await asked.waitFor({ state: 'detached' });
+      await closed;
+      // On macOS an app stays when its window is closed. Quitting has to wait for the backup just the same.
+      if (mac && answer === 'Close the window') await Promise.all([o.app.waitForEvent('close'), o.app.evaluate(({ app }) => app.quit()).catch(() => undefined)]);
+    }
     assert.deepEqual([await there(file), await there(`${file}.part`)], [true, false]);
-  }, { prepare: muchToBackUp }],
-  ['opened again while it waits to quit, it stays', async (o) => {
+    await o.again();
+    const told = o.page.getByRole('status').locator('.toast', { hasText: 'Backup saved and checked' });
+    await told.getByRole('button', { name: 'Show', exact: true }).waitFor();
+    await told.getByRole('button', { name: 'Close' }).click();
+    await told.waitFor({ state: 'detached' });
+    assert.equal(await there(path.join(o.root, 'app-data', 'ended.json')), false, 'it is told once');
+  }, { prepare: muchToBackUp(60) }],
+  ['what ends while the window asks whether to close is shown in it', async (o) => {
     await button(o, 'Back up everything').click();
     await o.answer(path.join(o.root, 'big.sienna'));
     await button(o, 'Save backup').click();
     await o.page.getByRole('progressbar').waitFor();
+    await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+    const asked = o.page.getByRole('dialog', { name: 'Sienna isn’t finished yet' });
+    await asked.waitFor();
+    await asked.waitFor({ state: 'detached' });
+    await heading(o, 'Backup saved and checked').waitFor();
+    assert.equal(await o.page.getByRole('status').locator('.toast').count(), 0, 'the page says it already');
+  }, { prepare: muchToBackUp(24) }],
+  ['opened again while it waits to quit, it stays, and says what still goes on', async (o) => {
+    await button(o, 'Back up everything').click();
+    await o.answer(path.join(o.root, 'big.sienna'));
+    await button(o, 'Save backup').click();
+    await o.page.getByRole('progressbar').waitFor();
+    await o.app.evaluate(({ app }) => app.quit());
+    const yes = button(o, 'Close the window');
+    await yes.waitFor();
     // `activate` is a click in the Dock of macOS. Elsewhere nobody sends it, but it does the same.
     const [page] = await Promise.all([o.app.waitForEvent('window'), o.app.evaluate(async ({ app, Menu }) => {
-      const closed = new Promise<void>((done) => app.once('window-all-closed', done));
-      app.quit();
-      await closed;
+      await new Promise<void>((done) => app.once('window-all-closed', done));
       app.emit('activate');
       app.on('before-quit', () => Menu.setApplicationMenu(null));
-    })]);
-    await page.evaluate(() => window.sienna.call('service', 'forget', ['nothing'])); // It is answered after the backup.
+    }), yes.click().catch(() => undefined)]);
+    await page.getByText('Finishing what you started before you closed the window').waitFor();
+    await page.getByRole('status').getByText('Backup saved and checked').waitFor();
+    assert.equal(await page.getByRole('progressbar').count(), 0);
     assert.ok(await o.app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null), 'nobody asked it to quit since');
     assert.ok(await o.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.some(({ submenu }) => submenu?.items.some(({ role }) => String(role) === 'close'))), 'Cmd+W, or Ctrl+W, closes the window');
-  }, { prepare: muchToBackUp }],
+  }, { prepare: muchToBackUp(60) }],
   ['notices what Claude writes while it is open', async (o) => {
     await fsp.writeFile(path.join(data(o, 'postcards'), 'memory', 'stamps.md'), '---\nname: stamps\ndescription: Buy them in the village\n---\n\nThe kiosk by the pier.\n');
     await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));

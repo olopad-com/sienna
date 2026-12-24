@@ -13,17 +13,19 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { changeConfig, sameKey, withLock, type FolderSettings } from './config-file.ts';
 import { copyTranscript } from './copy-transcript.ts';
-import { copy, freeName, linkFolder, listFolder, move, orIfMissing, present, remove, removeEmptyFolders, removeIfEmpty, rename, replaceWith, sameContent, samePlace, settle, unfinished, walk, writeWhole } from './files.ts';
+import { asRaw, canRead, copy, decode, editRaw, encode, freeName, isFolder, isOwners, linkFolder, listFolder, makeFolder, move, orIfMissing, OWNER, present, remove, removeEmptyFolders, removeIfEmpty, rename, replaceWith, sameContent, samePlace, settle, unfinished, walk, writeWhole, type LeaveOut, type Seen } from './files.ts';
+import { inWords } from './in-words.ts';
 import { anyCase, SESSION_ID } from './paths.ts';
-import type { Activity, Recovered } from './types.ts';
+import type { Activity, Recovered, Undone } from './types.ts';
 
 type Step =
-  | { op: 'move'; from: string; to: string }
+  /** Without a place to go to, it was an empty folder. `mode` says who could open that, or one that was read-only. */
+  | { op: 'move'; from: string; to: string; mode?: number }
   /** `with` is the conversation it belongs to, if this change made that too. `json` is what a settings file said. */
   | { op: 'create'; path: string; with?: string; json?: unknown }
-  | { op: 'folder'; path: string }
-  /** `edits` is a file with the changed lines, so that lines written since can stay. The hashes are those of the file before and after. */
-  | { op: 'write'; path: string; saved: string | null; before: string; hash: string; edits: string; lock: boolean }
+  | { op: 'folder'; path: string; with?: string }
+  /** `edits` is a file with the changed lines, so that lines written since can stay. The hashes are those of the file before and after. `raw` is one that isn't UTF-8. */
+  | { op: 'write'; path: string; saved: string | null; before: string; hash: string; edits: string; lock: boolean; raw?: boolean }
   | { op: 'link'; path: string; target: string; previous: string | null }
   /** One value in `~/.claude.json`, and the way to it. */
   | { op: 'config'; file: string; at: string[]; previous: unknown; next: unknown };
@@ -42,11 +44,19 @@ interface Header {
   time: number;
   title: string;
   detail: string;
+  /** Where it filed something: the project folders themselves. */
+  folders?: string[];
 }
 
 /** `running` long after the fact means that making it or undoing it was cut off, or that putting it back failed. */
 type State = 'running' | 'done' | 'undone' | 'failed';
-type Line = Header | { step: Step; time: number } | { reversed: number } | { state: State; time: number; title?: string; interrupted?: boolean };
+type Line =
+  | Header
+  | { step: Step; time: number }
+  | { reversed: number }
+  /** A folder whose owner may change it for as long as undoing takes, and the mode it gets back. */
+  | { opened: string; mode: number }
+  | { state: State; time: number; title?: string; interrupted?: boolean };
 
 /** Refuses, by throwing, when a change can't be undone now. */
 type Guard = (change: Change) => Promise<void>;
@@ -54,10 +64,15 @@ type Guard = (change: Change) => Promise<void>;
 const FILE = 'journal.jsonl';
 /** Claude Code's list of notes. */
 const INDEX = 'MEMORY.md';
+/** Two files are not taken for the same when one of them can't be read. */
+const isSame = (a: string, b: string, first?: number): Promise<boolean> => sameContent(a, b, first).catch(() => false);
 /** Folders in `saved` that hold what was written after a change begin like this. */
 export const SINCE = 'since-';
 const hashOf = (content: string | Buffer): string => createHash('sha256').update(content).digest('hex');
-const message = (error: unknown): string => (error as Error).message;
+/** A conversation id that is always the same for the same text, so that a second attempt finds what the first one made. */
+export const idFrom = (text: string): string => hashOf(text).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
+/** The ids that copies of a conversation get in another project, one after the other. They are the same every time, so that a copy made earlier is found again. */
+export const copyIds = (session: string, project: string): string[] => Array.from({ length: 9 }, (_, i) => idFrom([session, project, ...(i ? [i + 1] : [])].join(' ')));
 
 export class Journal {
   readonly folder: string;
@@ -71,25 +86,26 @@ export class Journal {
   }
 
   /** Runs a change. Everything `work` does through the `Change` can be undone. */
-  async run<T>(title: string, detail: string, work: (change: Change) => Promise<T>): Promise<{ id: string | null; result: T }> {
+  async run<T>(title: string, detail: string, work: (change: Change) => Promise<T>, folders: string[] = []): Promise<{ id: string | null; result: T }> {
     const id = `${await this.#next()}-${randomUUID().slice(0, 4)}`;
-    const change = new Change(path.join(this.folder, id), { id, time: Date.now(), title, detail });
+    const change = new Change(path.join(this.folder, id), { id, time: Date.now(), title, detail, ...(folders.length && { folders }) });
     this.#active.add(id);
     try {
       await change.begin();
       try {
         const result = await work(change);
-        if (!change.steps.length) {
-          await remove(change.folder); // Nothing was changed, so there is nothing to undo.
+        if (change.steps.length === change.reversed.size) {
+          await this.#delete(change).catch(() => undefined); // Nothing was changed, so there is nothing to undo.
           return { id: null, result };
         }
         await change.finish('done');
         return { id, result };
       } catch (error) {
         await change.undo().catch((again: unknown) => {
-          throw new Error(`${message(error)} Putting everything back did not work either: ${message(again)} Nothing is lost. Open Changes to try again.`);
+          throw new Error(`${inWords(error)} Putting everything back did not work either: ${inWords(again)} Nothing is lost. Open Changes to try again.`);
         });
         await change.finish('failed');
+        await this.#delete(change).catch(() => undefined); // At the latest, the next start does it.
         throw error;
       }
     } finally {
@@ -105,8 +121,24 @@ export class Journal {
     return !last || last < now ? now : stamp(Date.parse(last.replace(/T(\d\d)-(\d\d)-(\d\d)-/, 'T$1:$2:$3.')) + 1);
   }
 
-  /** Returns what was left in place because it changed since. */
-  async undo(id: string, guard?: Guard): Promise<string[]> {
+  /** Under a name with a dot first, it is no activity any more, however far the deleting gets. */
+  async #delete(change: Change): Promise<void> {
+    // Someone wrote this while a change was made that failed, and it has no other place.
+    if (change.state === 'failed' && (await listFolder(path.join(change.folder, 'saved'))).some((entry) => entry.name.startsWith(SINCE))) return change.finish('undone', true);
+    const leaving = path.join(this.folder, `.${change.header.id}`);
+    await rename(change.folder, leaving);
+    await remove(leaving).catch((error: unknown) => {
+      throw new Error(`Some of its files are still there. Sienna deletes them the next time it starts. ${inWords(error)}`);
+    });
+  }
+
+  /** Goes on with deleting that was cut off. */
+  async tidy(): Promise<void> {
+    for (const { name } of await listFolder(this.folder)) if (name.startsWith('.')) await remove(path.join(this.folder, name)).catch(() => undefined);
+    for (const change of await this.#all()) if (change.state === 'failed') await this.#delete(change).catch(() => undefined);
+  }
+
+  async undo(id: string, guard?: Guard): Promise<Undone> {
     const change = await this.#open(id);
     if (this.#active.has(id)) throw new Error('This is still being done.');
     if (change.state === 'undone' || change.state === 'failed') throw new Error('This was already undone.');
@@ -115,11 +147,18 @@ export class Journal {
     // From here on it is unfinished, until everything is back.
     if (change.state === 'done') await change.finish('running');
     await change.undo().catch((error: unknown) => {
-      this.#failed.set(id, message(error));
+      this.#failed.set(id, inWords(error));
       throw error;
     });
     await change.finish('undone', interrupted);
-    return change.stayed;
+    // What stayed at first can have had to go after all, where something older came back.
+    const still = await Promise.all(change.stayed.map(async (one) => !change.aside.some((other) => ancestors(one).includes(other)) && present(one)));
+    return { stayed: change.stayed.filter((_, i) => still[i]), aside: change.aside };
+  }
+
+  /** The folders that things were filed under, oldest first. */
+  async folders(): Promise<string[]> {
+    return (await this.#all()).flatMap((one) => one.header.folders ?? []);
   }
 
   /** Whether something was cut off half-way. */
@@ -133,7 +172,7 @@ export class Journal {
     for (const change of (await this.#all()).reverse()) {
       if (change.state !== 'running' || this.#active.has(change.header.id)) continue;
       const { id, title } = change.header;
-      found.push({ title, error: await this.undo(id, guard).then(() => null, message) });
+      found.push({ title, error: await this.undo(id, guard).then(() => null, inWords) });
     }
     return found;
   }
@@ -144,7 +183,7 @@ export class Journal {
     return Promise.all(shown.map(async (change) => {
       const { header, state, interrupted } = change;
       const unfinished = state === 'running';
-      const why = unfinished ? await this.#check(change, guard).then(() => this.#failed.get(header.id) ?? null, message) : null;
+      const why = unfinished ? await this.#check(change, guard).then(() => this.#failed.get(header.id) ?? null, inWords) : null;
       return { ...header, undoable: state === 'done', undone: state === 'undone', unfinished, interrupted, why };
     }));
   }
@@ -163,7 +202,7 @@ export class Journal {
     if (change.state === 'running') throw new Error('This was cut off half-way, and the files it set aside may be the only ones. Put everything back first.');
     const [earlier] = change.state === 'done' ? await this.#overlapping(change, 'before') : [];
     if (earlier) throw new Error(`Forget “${earlier.header.title}” first: without this one it could no longer be undone.`);
-    await remove(change.folder);
+    await this.#delete(change);
   }
 
   /** Oldest first. */
@@ -196,6 +235,7 @@ export class Journal {
     for (const line of rest) {
       if ('step' in line) [change.last] = [line.time ?? header.time, change.steps.push(line.step)];
       else if ('reversed' in line) change.reversed.add(line.reversed);
+      else if ('opened' in line) change.opened.set(line.opened, line.mode);
       else if ('state' in line) {
         [change.state, change.interrupted] = [line.state, line.interrupted === true];
         if (line.state === 'done') change.ended = line.time;
@@ -233,8 +273,13 @@ export class Change {
   last = 0;
   /** What undoing left in place, because it changed since. */
   readonly stayed: string[] = [];
+  /** What was written since and is now in this activity's folder, because something older has its place again. */
+  readonly aside: string[] = [];
+  /** Folders that were read-only, and the mode they get back. */
+  readonly opened = new Map<string, number>();
   interrupted = false;
   #saved = 0;
+  #made: Set<string> | null = null;
 
   constructor(folder: string, header: Header) {
     this.folder = folder;
@@ -253,9 +298,9 @@ export class Change {
     if (state === 'done') this.ended = time;
   }
 
-  /** `sure` waits until it is really on the disk: worth it for steps that take something away. */
+  /** `sure` waits until it is really on the disk: worth it for steps that take something away. The line before may have been cut off, so each begins on a new one. */
   async #add(line: Line, sure = false): Promise<void> {
-    await fsp.appendFile(path.join(this.folder, FILE), `${JSON.stringify(line)}\n`, { flush: sure });
+    await fsp.appendFile(path.join(this.folder, FILE), `\n${JSON.stringify(line)}\n`, { flush: sure });
   }
 
   async #note(step: Step): Promise<void> {
@@ -299,30 +344,45 @@ export class Change {
     return path.join(this.folder, 'saved', `${++this.#saved}-${Date.now().toString(36)}`, path.basename(name));
   }
 
-  async ensureFolder(folder: string): Promise<void> {
-    if (await present(folder)) return;
-    await this.ensureFolder(path.dirname(folder));
-    await this.#note({ op: 'folder', path: folder });
+  /** Returns whether it had to make one. */
+  async ensureFolder(folder: string, about: { with?: string } = {}): Promise<boolean> {
+    if (await present(folder)) return false;
+    await this.ensureFolder(path.dirname(folder), about);
+    await this.#note({ op: 'folder', path: folder, ...about });
     await fsp.mkdir(folder, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'EEXIST') throw error;
     });
+    return true;
   }
 
   async move(from: string, to: string): Promise<void> {
     await this.ensureFolder(path.dirname(to));
-    await this.#note({ op: 'move', from, to });
+    // Before it is noted: where nobody may look, nothing could be undone either.
+    if ((await present(to)) && !(await samePlace(from, to))) throw new Error(`${to} already exists`);
+    await this.#note({ op: 'move', from, to, ...(await readOnly(from)) });
     await move(from, to);
   }
 
   /** Moves something out of the way, into this activity's folder. */
   async setAside(from: string): Promise<void> {
     const to = this.#place(from);
-    await this.#note({ op: 'move', from, to });
-    await move(from, to);
+    await this.#note({ op: 'move', from, to, ...(await readOnly(from)) });
+    await move(from, to).catch(async (error: unknown) => {
+      // It is still where it was, and there is nothing to undo.
+      if ((await present(from)) && !(await present(to)) && !(await present(unfinished(to)))) await this.#tookBack(this.steps.length - 1);
+      throw error;
+    });
   }
 
-  async copy(from: string, to: string, about: { with?: string } = {}): Promise<void> {
-    await this.create(to, (at) => copy(from, at), about);
+  async #tookBack(step: number, sure = true): Promise<void> {
+    await this.#add({ reversed: step }, sure);
+    this.reversed.add(step);
+  }
+
+  /** With `leaveOut`, what can't be read is left out instead of stopping everything. */
+  async copy(from: string, to: string, about: { with?: string } = {}, leaveOut?: LeaveOut, seen?: Seen): Promise<void> {
+    if (leaveOut && !(await canRead(from))) return leaveOut(from);
+    await this.create(to, (at) => copy(from, at, leaveOut, seen), about);
   }
 
   /** Announces a file or folder, has `make` build it beside its place, and puts it there when it is complete. */
@@ -345,22 +405,25 @@ export class Change {
   async lines(file: string, edit: (line: string) => string | null, options: { added?: string[]; lock?: boolean } = {}): Promise<boolean> {
     const { added = [], lock = false } = options;
     const work = async (): Promise<boolean> => {
-      const text = await fsp.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      const bytes = await fsp.readFile(file).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
         return null;
       });
+      const { text, raw } = bytes === null ? { text: null, raw: false } : decode(bytes);
+      const change = raw ? editRaw(edit) : edit;
       const edits: Edit[] = [];
       const result: string[] = [];
       const places = new Map<number, Edit>();
       for (const [at, was] of (text === null ? [] : text.split('\n')).entries()) {
-        const now = edit(was);
+        const now = change(was);
         if (now !== was) edits.push({ at, was, now });
         if (now !== null && now !== was) places.set(result.length, edits.at(-1) as Edit);
         if (now !== null) result.push(now);
       }
       if (added.length) {
         while (result.length && !result.at(-1)?.trim()) result.pop();
-        for (const now of added) {
+        for (const line of added) {
+          const now = raw ? asRaw(line) : line;
           edits.push({ at: result.length, was: null, now });
           places.set(result.length, edits.at(-1) as Edit);
           result.push(now);
@@ -377,21 +440,22 @@ export class Change {
       }
       for (const one of places.values()) one.of = seen.get(one.now ?? '');
 
+      if (bytes === null && (await present(file))) await this.setAside(file); // A link that leads nowhere now.
       await this.ensureFolder(path.dirname(file));
       let saved: string | null = null;
       let mode: number | undefined;
-      if (text !== null) {
+      if (bytes !== null) {
         saved = this.#place(file);
         mode = (await fsp.stat(file)).mode;
         await copy(await fsp.realpath(file), saved);
         await settle(path.dirname(saved));
-        if ((await fsp.readFile(saved, 'utf8')) !== text) throw new Error(`${file} was changed by another program at the same moment.`);
+        if (!(await fsp.readFile(saved)).equals(bytes)) throw new Error(`${file} was changed by another program at the same moment.`);
       }
-      const content = result.join('\n');
+      const content = encode(result.join('\n'), raw);
       const list = this.#place('edits.json');
       await fsp.mkdir(path.dirname(list), { recursive: true });
       await fsp.writeFile(list, JSON.stringify(edits), { flush: true });
-      await this.#note({ op: 'write', path: file, saved, before: hashOf(text ?? ''), hash: hashOf(content), edits: list, lock });
+      await this.#note({ op: 'write', path: file, saved, before: hashOf(bytes ?? ''), hash: hashOf(content), edits: list, lock, ...(raw && { raw }) });
       await writeWhole(file, content, mode);
       return true;
     };
@@ -439,8 +503,8 @@ export class Change {
 
   /** Removes a folder that this change has emptied. */
   async dropEmpty(folder: string): Promise<void> {
-    if ((await listFolder(folder)).length || !(await present(folder))) return;
-    await this.#note({ op: 'move', from: folder, to: '' });
+    if (!(await isFolder(folder)) || (await fsp.readdir(folder).catch(() => [''])).length) return;
+    await this.#note({ op: 'move', from: folder, to: '', mode: (await fsp.stat(folder)).mode & 0o777 });
     await removeIfEmpty(folder);
   }
 
@@ -465,8 +529,7 @@ export class Change {
         const takesAway = step.op === 'create' || step.op === 'folder';
         if (unsure && !takesAway) await settle(path.join(this.folder, FILE));
         await this.#reverse(step, i);
-        await this.#add({ reversed: i }, !takesAway);
-        this.reversed.add(i);
+        await this.#tookBack(i, !takesAway);
         unsure = takesAway;
       } catch (error) {
         failed ??= error;
@@ -476,7 +539,21 @@ export class Change {
         }
       }
     }
+    // The inner ones first, for as long as the outer ones can be entered.
+    for (const [folder, mode] of [...this.opened].sort(([a], [b]) => b.length - a.length)) await closeAgain(folder, mode);
+    this.opened.clear();
     if (failed !== null) throw failed;
+  }
+
+  /** Lets things be put into a folder and taken out of it, until all is undone. Whatever happens, it gets its mode back. */
+  async #openUp(folder: string, mode: number): Promise<void> {
+    if (isOwners(mode)) return;
+    if (!this.opened.has(folder)) {
+      await this.#add({ opened: folder, mode }, true);
+      this.opened.set(folder, mode);
+    }
+    // Whose folder isn't ours can't be opened. What is done in it next says so.
+    await fsp.chmod(folder, mode | OWNER).catch(() => undefined);
   }
 
   async #keepCurrent(file: string): Promise<void> {
@@ -488,16 +565,20 @@ export class Change {
     return modified > (this.ended ?? this.last) + 1;
   }
 
+  /** Whether this change made a conversation that went on afterwards. It then keeps all that belongs to it. */
+  async #wentOn(conversation: string | undefined): Promise<boolean> {
+    if (conversation === undefined) return false;
+    this.#made ??= new Set(this.steps.flatMap((one) => (one.op === 'create' ? [one.path] : [])));
+    return this.#made.has(conversation) && this.#isNewer(await fsp.stat(conversation).then((one) => one.mtimeMs, orIfMissing(0)));
+  }
+
   /** Takes something this change made out again. What was added or changed in it since then stays where it is. */
   async #takeAway(step: Extract<Step, { op: 'create' }>): Promise<void> {
     const target = step.path;
+    if (await this.#wentOn(step.with)) return;
     const stat = await fsp.lstat(target);
     // A link's date says when it was copied, not when someone changed it.
     if (stat.isSymbolicLink()) return this.#keepCurrent(target);
-    if (step.with && this.steps.some((one) => one.op === 'create' && one.path === step.with)) {
-      // A conversation that went on keeps all that belongs to it.
-      if (this.#isNewer(await fsp.stat(step.with).then((one) => one.mtimeMs, orIfMissing(0)))) return;
-    }
     if (!stat.isDirectory()) {
       if (!this.#isNewer(stat.mtimeMs)) return this.#keepCurrent(target);
       if (step.json !== undefined) return this.#takeBackSettings(target, step.json);
@@ -505,22 +586,25 @@ export class Change {
     }
     const index = path.join(target, INDEX);
     await remove(unfinished(index));
-    const { files } = await walk(target);
+    const { files, empty } = await walk(target);
     const newer = files.filter((one) => one.link === null && this.#isNewer(one.modified));
     if (!newer.length) return this.#keepCurrent(target);
-    this.stayed.push(...newer.map((one) => one.path));
-    const place = this.#place(target);
-    const gone = new Set<string>();
-    for (const one of files) {
-      if (newer.includes(one)) continue;
-      await move(one.path, path.join(place, one.file));
-      gone.add(one.file);
+    for (const one of newer) this.stayed.push(one.path);
+    const changed = new Set(newer);
+    const gone = new Set(files.filter((one) => !changed.has(one)).map((one) => one.file));
+    for (const one of new Set([...files.map((file) => path.dirname(file.file)), ...empty].flatMap(ancestors))) {
+      const folder = path.join(target, one);
+      await this.#openUp(folder, (await fsp.lstat(folder)).mode & 0o7777);
     }
+    // A list of notes that Claude added to: it should not name notes that are gone. If this is cut off, the next attempt still finds them.
+    if (!gone.has(INDEX)) {
+      const { text, raw } = decode(await fsp.readFile(index).catch(orIfMissing(Buffer.alloc(0))));
+      const left = text.split('\n').filter((line) => !gone.has(linkIn(line) ?? '')).join('\n');
+      if (left !== text) await writeWhole(index, encode(left, raw), (await fsp.stat(index)).mode);
+    }
+    const place = this.#place(target);
+    for (const one of files) if (!changed.has(one)) await move(one.path, path.join(place, one.file));
     await removeEmptyFolders(target);
-    // A list of notes that Claude added to: it should not name notes that are gone.
-    const text = gone.has(INDEX) ? '' : await fsp.readFile(index, 'utf8').catch(orIfMissing(''));
-    const left = text.split('\n').filter((line) => !gone.has(linkIn(line) ?? '')).join('\n');
-    if (left !== text) await writeWhole(index, left);
   }
 
   /** Settings that were changed since keep those changes, and lose everything this change brought: it may start programs. */
@@ -541,8 +625,12 @@ export class Change {
    * Undoes a move. What was written in the old place meanwhile waits in a
    * folder with the step's number, so that a second attempt finds it again.
    */
-  async #moveBack({ from, to }: Extract<Step, { op: 'move' }>, i: number): Promise<void> {
-    if (to === '') return void (await fsp.mkdir(from, { recursive: true, mode: 0o700 }));
+  async #moveBack({ from, to, mode }: Extract<Step, { op: 'move' }>, i: number): Promise<void> {
+    if (to === '') {
+      if (!(await isFolder(from))) await makeFolder(from);
+      else if ((await fsp.readdir(from)).length) return;
+      return fsp.chmod(from, mode ?? OWNER);
+    }
     const [saved, prefix] = [path.join(this.folder, 'saved'), `${SINCE}${i}-`];
     const numbers = (await fsp.readdir(saved).catch(orIfMissing([]))).filter((name) => name.startsWith(prefix)).map((name) => Number(name.slice(prefix.length))).sort((a, b) => a - b);
     const next = (numbers.at(-1) ?? -1) + 1;
@@ -558,8 +646,10 @@ export class Change {
       const waiting = path.join(saved, `${prefix}${n}`, path.basename(from));
       await remove(unfinished(waiting));
       if (await present(waiting)) await this.#giveBack(waiting, from);
+      if (await present(waiting)) for (const file of await fsp.lstat(waiting).then((stat) => stat.isDirectory()) ? (await walk(waiting)).files.map((one) => one.file) : ['']) this.aside.push(path.join(from, file));
       await removeIfEmpty(path.dirname(waiting));
     }
+    if (mode !== undefined) await closeAgain(from, mode);
   }
 
   /** Puts what was written in the meantime beside what came back. Only what has no place there stays in this activity's folder. */
@@ -567,13 +657,17 @@ export class Change {
     if (!(await present(to))) return move(from, to);
     const [newer, older] = [await fsp.lstat(from), await fsp.lstat(to)];
     if (newer.isDirectory() && older.isDirectory()) {
+      // If moving to another drive was cut off, one of them was opened up to be deleted. The other still has the old mode.
+      const [one, other] = [newer.mode & 0o7777, older.mode & 0o7777];
+      await this.#openUp(to, (one | OWNER) === (other | OWNER) ? one & other : other);
+      if (!isOwners(one)) await fsp.chmod(from, one | OWNER);
       // The list of notes comes last, when the notes it names are there.
       for (const name of (await fsp.readdir(from)).sort((a, b) => Number(a === INDEX) - Number(b === INDEX))) await this.#giveBack(path.join(from, name), path.join(to, name));
       return void (await removeIfEmpty(from));
     }
     if (newer.isSymbolicLink() && older.isSymbolicLink() && (await fsp.readlink(from)) === (await fsp.readlink(to))) return fsp.unlink(from);
     if (!newer.isFile() || !older.isFile()) return;
-    if (await sameContent(from, to)) return remove(from);
+    if (await isSame(from, to)) return remove(from);
     const { name, ext, dir } = path.parse(to);
     if (ext === '.jsonl' && SESSION_ID.test(name)) return this.#keepBoth(from, to);
     if (path.basename(to) === INDEX) return joinLists(from, to);
@@ -583,12 +677,11 @@ export class Change {
   /** A conversation that went on in two ways stays as two. If one is only the beginning of the other, the longer one stays. */
   async #keepBoth(from: string, to: string): Promise<void> {
     const [newer, older] = [(await fsp.stat(from)).size, (await fsp.stat(to)).size];
-    if (await sameContent(from, to, Math.min(newer, older))) {
+    if (await isSame(from, to, Math.min(newer, older))) {
       if (newer > older) await replaceWith(from, to);
     } else {
       const old = path.basename(to, '.jsonl');
-      // Always the same id, so that a second attempt does not make a third conversation.
-      const id = hashOf(`${this.header.id} ${old}`).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
+      const id = idFrom(`${this.header.id} ${old}`);
       const copy = path.join(path.dirname(to), `${id}.jsonl`);
       await copyTranscript(from, unfinished(copy), old, id);
       await settle(unfinished(copy));
@@ -607,14 +700,18 @@ export class Change {
         if (await present(step.path)) await this.#takeAway(step);
         return;
       case 'folder':
-        await removeIfEmpty(step.path);
+        if (!(await this.#wentOn(step.with))) await removeIfEmpty(step.path);
         return;
       case 'write':
         return step.lock ? withLock(step.path, () => this.#restoreLines(step)) : this.#restoreLines(step);
-      case 'link':
-        if (await fsp.lstat(step.path).then((stat) => stat.isSymbolicLink(), orIfMissing(false))) await fsp.unlink(step.path);
-        if (step.previous !== null && !(await present(step.path))) await linkFolder(step.previous, step.path);
+      case 'link': {
+        const target = await fsp.readlink(step.path).catch(() => null);
+        if (target !== null && leadsTo(step.path, target, step.target)) await fsp.unlink(step.path);
+        if (!(await present(step.path))) return void (step.previous !== null && (await linkFolder(step.previous, step.path)));
+        // Someone made it lead to another place since.
+        if (target === null || step.previous === null || !leadsTo(step.path, target, step.previous)) this.stayed.push(step.path);
         return;
+      }
       case 'config':
         await changeConfig(step.file, async (config) => {
           await remove(unfinished(await fsp.realpath(step.file).catch(orIfMissing(step.file))));
@@ -632,16 +729,18 @@ export class Change {
     const real = await fsp.realpath(step.path).catch(orIfMissing(step.path));
     await remove(unfinished(real));
     // A file that can't be read right now is not gone, and must not be written over.
-    const current = await fsp.readFile(real, 'utf8').catch(orIfMissing(null));
-    if (current !== null && step.saved !== null && hashOf(current) === step.before) return;
-    if (current === null || hashOf(current) === step.hash) {
-      if (step.saved === null) return void (current !== null && (await this.#keepCurrent(step.path)));
-      const saved = await fsp.readFile(step.saved, 'utf8').catch(orIfMissing(''));
+    const bytes = await fsp.readFile(real).catch(orIfMissing(null));
+    if (bytes !== null && step.saved !== null && hashOf(bytes) === step.before) return;
+    if (bytes === null || hashOf(bytes) === step.hash) {
+      if (step.saved === null) return void (bytes !== null && (await this.#keepCurrent(step.path)));
+      const saved = await fsp.readFile(step.saved).catch(orIfMissing(''));
       if (hashOf(saved) === step.before) return replaceWith(step.saved, real);
       // The copy did not survive. The changed lines can still be turned back.
     }
-    if (current === null) return;
+    if (bytes === null) return;
+    const { text: current, raw } = decode(bytes, step.raw);
     const edits = JSON.parse(await fsp.readFile(step.edits, 'utf8')) as Edit[];
+    if (raw && !step.raw) for (const one of edits) [one.was, one.now] = [one.was, one.now].map((line) => line && asRaw(line)) as [string | null, string | null];
     const back = new Map<string, Edit[]>();
     for (const one of edits) if (one.now !== null) back.set(one.now, [...(back.get(one.now) ?? []), one]);
     const count = new Map<string, number>();
@@ -660,23 +759,43 @@ export class Change {
     const have = new Set(lines);
     for (const { at, was, now: next } of edits) if (next === null && was !== null && !have.has(was)) lines.splice(Math.min(at, lines.length), 0, was);
     if (step.saved === null && !lines.some((line) => line.trim())) return this.#keepCurrent(step.path);
-    await writeWhole(real, lines.join('\n'), (await fsp.stat(real)).mode);
+    await writeWhole(real, encode(lines.join('\n'), raw), (await fsp.stat(real)).mode);
   }
 }
 
+/** For a step that moves a folder that is read-only: it has to be opened for that. */
+async function readOnly(folder: string): Promise<{ mode?: number }> {
+  const stat = await fsp.lstat(folder);
+  return stat.isDirectory() && !isOwners(stat.mode) ? { mode: stat.mode & 0o7777 } : {};
+}
+
+/** Gives a folder its mode back that was opened up, if that is all that happened to it. */
+async function closeAgain(folder: string, mode: number): Promise<void> {
+  const stat = await fsp.lstat(folder).catch(orIfMissing(null));
+  if (stat?.isDirectory() && (stat.mode & 0o7777) !== mode && ((stat.mode & 0o7777) | OWNER) === (mode | OWNER)) await fsp.chmod(folder, mode);
+}
+
+/** Whether a link that says `one` leads where one that says `other` would. */
+function leadsTo(link: string, one: string, other: string): boolean {
+  const [a, b] = [one, other].map((target) => path.resolve(path.dirname(link), target.replace(/^\\\\\?\\/, ''))) as [string, string];
+  return a === b || (process.platform === 'win32' && anyCase(a) === anyCase(b));
+}
+
 /** The file a line in a list of notes leads to. */
-const linkIn = (line: string): string | undefined => /\]\(([^)]+)\)/.exec(line)?.[1];
+export const linkIn = (line: string): string | undefined => /\]\(([^)]+)\)/.exec(line)?.[1];
 
 /** Adds lines for notes that the other list doesn't name yet. A list with more in it than that is kept. */
 async function joinLists(from: string, to: string): Promise<void> {
-  const [newer, older] = [await fsp.readFile(from, 'utf8'), await fsp.readFile(to, 'utf8')].map((text) => text.split('\n')) as [string[], string[]];
+  const both = [await fsp.readFile(from), await fsp.readFile(to)] as const;
+  const raw = both.some((bytes) => decode(bytes).raw);
+  const [newer, older] = both.map((bytes) => decode(bytes, raw).text.split('\n')) as [string[], string[]];
   const named = new Set(older.map(linkIn));
   const added: string[] = [];
   for (const line of newer) {
     const note = linkIn(line);
     if (note && !named.has(note) && (await present(path.join(path.dirname(to), note)))) added.push(line);
   }
-  if (added.length) await writeWhole(to, `${older.join('\n').trimEnd()}\n${added.join('\n')}\n`, (await fsp.stat(to)).mode);
+  if (added.length) await writeWhole(to, encode(`${older.join('\n').trimEnd()}\n${added.join('\n')}\n`, raw), (await fsp.stat(to)).mode);
   const have = new Set([...older, ...added]);
   if (newer.every((line) => !line.trim() || have.has(line))) await remove(from);
 }

@@ -1,5 +1,6 @@
 /** What a file is to a person, which decides its icon and colour everywhere. */
 import type { Area, FileLook } from '../core/types.ts';
+import { lookUp } from './look-up.ts';
 
 export type FileSort = 'media' | 'code' | 'log' | 'data' | 'document' | 'other';
 export const SORTS: FileSort[] = ['media', 'code', 'log', 'data', 'document', 'other'];
@@ -64,5 +65,5 @@ export function wordFor({ file, area, look }: { file: string; area: Area; look: 
   if (area === 'output') return 'Command output';
   const extension = extensionOf(file);
   if (sortOf({ file, area, look }) === 'log') return 'Log';
-  return CODE[extension] ?? WORDS[extension] ?? (extension && extension.length < 6 ? extension.toUpperCase() : look === 'binary' ? 'File' : 'Plain text');
+  return lookUp(CODE, extension) ?? lookUp(WORDS, extension) ?? (extension && extension.length < 6 ? extension.toUpperCase() : look === 'binary' ? 'File' : 'Plain text');
 }

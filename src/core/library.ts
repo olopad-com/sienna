@@ -102,7 +102,7 @@ export class ClaudeLibrary {
     const [config, running, settings, entries] = await Promise.all([
       readConfig(this.at.configFile).catch(() => ({ projects: {} })),
       this.running(),
-      fsp.readFile(path.join(this.at.configDir, 'settings.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>, () => ({}) as Record<string, unknown>),
+      fsp.readFile(path.join(this.at.configDir, 'settings.json'), 'utf8').then((text) => ({ ...(JSON.parse(text) as Record<string, unknown> | null) })).catch((): Record<string, unknown> => ({})),
       listFolder(this.at.projectsDir),
     ]);
     const known = Object.keys(config.projects ?? {}).map(folderOf);
@@ -499,7 +499,7 @@ export class ClaudeLibrary {
   }
 
   #dropGone(): void {
-    for (const [key, { file }] of this.#sessions) if (!fs.existsSync(file)) this.#sessions.delete(key);
+    for (const [key, { file }] of this.#sessions) if (!statNow(file)?.isFile()) this.#sessions.delete(key);
   }
 
   /** Call when the person comes back, perhaps from moving a folder. What is being searched meanwhile is not kept either. */
@@ -548,7 +548,7 @@ export class ClaudeLibrary {
 }
 
 /** Asking directly is ten times faster than a promise for each of many small files. */
-const statNow = (file: string): fs.Stats | null => orNull(() => fs.statSync(file));
+export const statNow = (file: string): fs.Stats | null => orNull(() => fs.statSync(file));
 const readNow = (file: string): string => orNull(() => fs.readFileSync(file, 'utf8')) ?? '';
 function orNull<T>(work: () => T): T | null {
   try {

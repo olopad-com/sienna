@@ -39,7 +39,7 @@ The number in the short scratchpad path is made from the session id: the first 8
 | And conversations? | The folder Claude was started in. That is why Sienna also moves what is filed under sub-folders. |
 | Can two projects share one memory? | Yes, if one `memory` folder is a link to the other. |
 | Can a conversation be copied? | Yes, with a new session id everywhere inside the copy. Two projects must not write to one id. |
-| What is deleted by itself? | Conversations and scratchpads unused for `cleanupPeriodDays`, 30 by default. Not memory. |
+| What is deleted by itself? | A conversation that nobody went on with for `cleanupPeriodDays`, 30 by default, and its scratchpad with it. It happens the next time Claude Code cleans up, not on the day. Not memory. Your system can empty the temp folder sooner, and on many a restart does. |
 
 ## What Sienna leaves alone
 

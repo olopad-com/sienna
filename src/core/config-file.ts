@@ -95,12 +95,16 @@ export function mergeSettings(from: FolderSettings, into: FolderSettings | undef
   if (!into) return { ...from };
   const merged: FolderSettings = { ...from, ...into };
   for (const key of LISTS) {
-    const joined = [from[key], into[key]].flatMap((value) => (Array.isArray(value) ? (value as unknown[]) : []));
+    const joined = [into[key], from[key]].flatMap((value) => (Array.isArray(value) ? (value as unknown[]) : []));
     if (joined.length) merged[key] = [...new Set(joined)];
   }
-  merged.mcpServers = { ...(from.mcpServers as object | undefined), ...(into.mcpServers as object | undefined) };
+  if (from.mcpServers || into.mcpServers) merged.mcpServers = { ...(from.mcpServers as object | undefined), ...(into.mcpServers as object | undefined) };
   return merged;
 }
+
+const SHAREABLE = ['allowedTools', 'enabledMcpjsonServers', 'disabledMcpjsonServers'] as const;
+/** The settings without what `shareableSettings` gives. */
+export const withoutShareable = (settings: FolderSettings): FolderSettings => Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'mcpServers' && !SHAREABLE.some((one) => one === key)));
 
 /**
  * What a new project may take from another. Trust is left out on purpose:
@@ -109,7 +113,7 @@ export function mergeSettings(from: FolderSettings, into: FolderSettings | undef
 export function shareableSettings(from: FolderSettings): FolderSettings {
   // Only in the shape Claude Code writes them, so that what is shown before restoring is all there is.
   const keep: FolderSettings = {};
-  for (const key of ['allowedTools', 'enabledMcpjsonServers', 'disabledMcpjsonServers']) {
+  for (const key of SHAREABLE) {
     const value = from[key];
     const names = Array.isArray(value) ? (value as unknown[]).filter((one) => typeof one === 'string') : [];
     if (names.length) keep[key] = names;

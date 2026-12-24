@@ -270,6 +270,8 @@ export interface CarryRequest {
   projectId: string;
   to: string;
   mode: CarryMode;
+  /** Only when copying. When nobody said, they come along unless the two folders share theirs over a link, which would end. */
+  notes?: boolean;
   conversations: boolean;
   scratchpads: boolean;
   settings: boolean;
@@ -299,6 +301,8 @@ export interface CarryPlan {
   problems: Problem[];
   /** Notes that mention the old folder. */
   notesWithOldPath: number;
+  /** Whether the two folders read the same notes today: over a link, which copying the notes ends, or because Claude Code keeps one memory for both. */
+  memory: 'apart' | 'linked' | 'one';
   alreadyThere: { notes: number; conversations: number };
 }
 
@@ -321,6 +325,14 @@ export interface Activity {
   why: string | null;
   /** It was cut off, and has been put back since. */
   interrupted: boolean;
+}
+
+/** What was written since a change that is now undone. */
+export interface Undone {
+  /** Left where it is. */
+  stayed: string[];
+  /** Kept with the change, because something older has its place again. */
+  aside: string[];
 }
 
 /** A change that was cut off, found at the next start. `error` says why it could not be put back. */
@@ -372,6 +384,8 @@ export interface BackupManifest {
   personal: string[];
   /** Links that stay inside the backed-up folders, recreated on restore. */
   links: { file: string; target: string }[];
+  /** Folders with nothing in them, which a list of files leaves out. Git takes no folder for a repository without some of them. */
+  folders?: string[];
   files: number;
   bytes: number;
 }
@@ -412,13 +426,19 @@ export interface RestoredProject {
   notes: number;
   conversations: number;
   scratchpadFiles: number;
-  /** Everything together, also files no one counts. Nothing means that it was complete. */
+  /** Everything together, also files no one counts. */
   written: number;
+  /** What was left out, because of what is in its place now. Neither this nor `written` means that it was complete. */
+  left: number;
 }
 
 export interface Outcome {
+  /** What could not come along, if anything. */
+  left?: string;
   title: string;
   detail: string;
+  /** What came along, one by one. */
+  lines?: PlanLine[];
   activityId: string | null;
   file?: string;
   projectId?: string;
@@ -430,3 +450,4 @@ export interface Progress {
   done: number;
   total: number;
 }
+export type Report = (progress: Progress) => void;

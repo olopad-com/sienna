@@ -38,7 +38,7 @@
     for (const [id, one] of possible) targets.set(id, { ...one, include });
   };
   const written = (one: RestoredProject): string =>
-    !one.written ? 'Complete already' : [one.notes && count(one.notes, 'note'), one.conversations && count(one.conversations, 'conversation'), one.scratchpadFiles && count(one.scratchpadFiles, 'scratchpad file')].filter(Boolean).join(', ') || 'Settings and links';
+    [one.notes && count(one.notes, 'note'), one.conversations && count(one.conversations, 'conversation'), one.scratchpadFiles && count(one.scratchpadFiles, 'scratchpad file'), one.left && `${one.left.toLocaleString('en')} left out`].filter(Boolean).join(', ') || (one.written ? 'Settings, links or its list of notes' : 'Complete already');
   const included = (id: string, include: boolean): void => {
     const target = targets.get(id);
     if (!target) return;
@@ -52,7 +52,7 @@
   }
   async function go(): Promise<void> {
     working = true;
-    const result = await store.attempt(() => service.restore({ file, mode, personal, settings: settings && runs.length > 0, targets: chosen.map(([projectId, one]) => ({ projectId, folder: one.folder ?? '', include: true })) }));
+    const result = await store.change(`Restoring ${baseName(file)}`, () => service.restore({ file, mode, personal, settings: settings && runs.length > 0, targets: chosen.map(([projectId, one]) => ({ projectId, folder: one.folder ?? '', include: true })) }));
     working = false;
     if (!result) return;
     await store.refresh();
@@ -71,7 +71,7 @@
   <article>
     <p class="soft lead">{detail}.{leftOut ? ' MCP servers and allowed tools were not restored, because that box was not ticked.' : ''}</p>
     <ul class="results">
-      {#each restored as one (one.id)}
+      {#each restored as one, i (i)}
         <li>
           <span><strong>{one.name}</strong><span class="muted small">{written(one)}</span></span>
           <span class="path soft">{store.tidy(one.folder)}</span>

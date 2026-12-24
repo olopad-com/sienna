@@ -14,6 +14,7 @@
   import Check from '../parts/Check.svelte';
   import Choice from '../parts/Choice.svelte';
   import PathChange from '../parts/PathChange.svelte';
+  import Progress from '../parts/Progress.svelte';
   import { store } from '../store.svelte.ts';
   import { baseName, foundThere, openCommand } from '../words.ts';
 
@@ -24,6 +25,8 @@
   const lost = project?.folderState === 'missing';
   let to = $state<string | null>(null);
   let mode = $state<CarryMode>(lost ? 'move' : 'copy');
+  /** Null until the person says: then it depends on the folder. */
+  let notes = $state<boolean | null>(null);
   let conversations = $state(true);
   let scratchpads = $state(true);
   let settings = $state(true);
@@ -48,21 +51,24 @@
     if (lost && !to && list[0]) to = list[0].folder;
     return list;
   });
-  const request = $derived(to === null ? null : { projectId, to, mode, conversations, scratchpads, settings, updatePaths });
+  const request = $derived(to === null ? null : { projectId, to, mode, conversations, scratchpads, settings, updatePaths, ...(notes === null ? {} : { notes }) });
   const stop = $derived(plan?.problems.find((one) => one.level === 'stop'));
+  const withNotes = $derived(notes ?? plan?.memory !== 'linked');
   const target = $derived(to === null ? '' : baseName(to));
   const MODES: { value: CarryMode; label: string; detail: string }[] = [
     { value: 'move', label: 'Move', detail: 'The folder was renamed or moved. Everything follows it.' },
-    { value: 'copy', label: 'Copy', detail: 'A new project starts from this one. Each keeps its own notes from now on.' },
+    { value: 'copy', label: 'Copy', detail: 'What you tick goes to the new folder as well. From then on, each goes its own way.' },
     { value: 'share', label: 'Share', detail: 'Two folders, one memory. What Claude learns in one, it knows in the other.' },
   ];
   const VERBS = { move: 'Move to', copy: 'Copy to', share: 'Share with' } as const;
+  const DOING = { move: 'Moving', copy: 'Copying', share: 'Sharing' } as const;
 
   $effect(() => {
     void store.round;
     const wanted = request;
-    if (!wanted || untrack(() => outcome)) return;
     const mine = ++asked;
+    // What is there half-way through a change says nothing about it.
+    if (!wanted || working || untrack(() => outcome)) return;
     service.planCarry(wanted).then((next) => mine === asked && (plan = next), (error: unknown) => store.fail(error));
   });
 
@@ -73,7 +79,7 @@
   async function go(): Promise<void> {
     if (!request) return;
     working = true;
-    const result = await store.attempt(() => service.carry(request));
+    const result = await store.change(`${DOING[mode]} ${name} ${mode === 'share' ? 'with' : 'to'} ${target}`, () => service.carry(request));
     if (result) {
       outcome = result;
       await tick();
@@ -89,9 +95,9 @@
 </script>
 
 {#if project}
-  <Head large bind:heading={title} kind={{ tone: outcome ? 'folder' : lost ? 'lost' : 'folder', icon: lost ? FolderSync : FolderOutput }} title={outcome ? outcome.title : lost ? `Reconnect ${name}` : `Carry ${name} to another folder`} {...outcome ? {} : { projectId }} />
+  <Head large bind:heading={title} kind={{ tone: outcome ? 'folder' : lost ? 'lost' : 'folder', icon: lost ? FolderSync : FolderOutput }} title={outcome ? outcome.title : lost ? `Reconnect ${name}` : `Copy or move ${name} to another folder`} {...outcome ? {} : { projectId }} />
   <article class={{ finished: outcome }} bind:this={article}>
-    <p class="soft lead">{outcome ? 'Start Claude in the new folder and it knows what it knew.' : 'Claude files what it learns under the folder’s path. This puts it under a new one.'}</p>
+    <p class="soft lead">{outcome ? ((mode === 'copy' && !withNotes) || project.memoryFrom ? 'Start Claude in the new folder, and type /resume to go on with a conversation.' : 'Start Claude in the new folder and it knows what it knew.') : 'Claude files what it learns under the folder’s path. This puts it under a new one, and leaves the project’s own files alone.'}</p>
 
     <PathChange from={project.folder ?? project.id} {to} {load} {lost} done={outcome !== null} stays={mode === 'share'}>
       {#snippet action()}
@@ -112,10 +118,11 @@
 
     {#if !outcome}
       <h2>How</h2>
-      <Choice bind:value={mode} options={MODES} label="How to carry it" />
+      <Choice bind:value={mode} options={MODES} label="How" />
       {#if mode !== 'share'}
         <div class="checks">
           {#if mode === 'copy'}
+            {#if project.notes && plan?.memory !== 'one'}<Check bind:checked={() => withNotes, (value) => (notes = value)} label="Memory notes" detail={plan?.memory === 'linked' ? 'Both folders read the same ones now. Tick this to give each its own.' : 'What Claude has learned about the project'} />{/if}
             <Check bind:checked={conversations} label="Conversations" detail="So you can resume them from the new folder" />
             <Check bind:checked={scratchpads} disabled={!conversations} label="Scratchpad files" detail="They belong to the conversations" />
           {/if}
@@ -128,10 +135,11 @@
     {#if plan && to}
       <h2>{outcome ? 'What happened' : 'What will happen'}</h2>
       <ul class="lines">
-        {#each plan.lines as line, i (line.what)}
+        {#each outcome?.lines ?? plan.lines as line, i (line.what)}
           <li style:--i={i}>{#if outcome}<span class="tick"><Tick size={16} strokeWidth={3} /></span>{/if}<strong>{line.what}</strong><span class="soft path">{store.short(line.detail, undefined)}</span></li>
         {/each}
       </ul>
+      {#if outcome?.left}<p class="problem stop"><Warn size={18} /><span class="path">{store.short(outcome.left, undefined)}</span></p>{/if}
       {#if !outcome}
         {#each plan.problems as problem (problem.text)}
           <p class={['problem', { stop: problem.level === 'stop' }]}>{#if problem.level === 'stop'}<Warn size={18} />{:else}<Info size={18} />{/if}<span class="path">{store.short(problem.text, undefined)}</span></p>
@@ -144,8 +152,10 @@
       {const { activityId, projectId: next, title: what } = $derived(outcome)}
       {#if next}<button class="button primary" onclick={() => { store.trail = []; store.open({ at: 'project', projectId: next }); }}>Open {store.name(next)}</button>{/if}
       {#if activityId}<button class="button on-raised" onclick={async () => (await store.undo(activityId, what)) && store.back()}>Undo</button>{/if}
+    {:else if working}
+      <Progress />
     {:else}
-      <button class="button primary" disabled={!to || !plan || stop !== undefined || working} onclick={() => void go()}>{to ? `${VERBS[mode]} ${target}` : 'Choose a folder first'}</button>
+      <button class="button primary" disabled={!to || !plan || stop !== undefined} onclick={() => void go()}>{to ? `${VERBS[mode]} ${target}` : 'Choose a folder first'}</button>
       <button class="button quiet" onclick={() => store.back()}>Cancel</button>
       {#if stop}<p class="problem stop"><Warn size={18} /><span class="path">{store.short(stop.text, undefined)}</span></p>
       {:else}<span class="muted small">You can undo this later under Changes.</span>{/if}
@@ -169,7 +179,7 @@
   .problem { display: flex; gap: 10px; max-width: 72ch; padding: 6px 0; color: var(--soft); }
   .problem :global(svg) { margin-top: 2px; }
   .stop { color: var(--warn); }
-  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 40px 20px 86px; }
+  footer { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 70px; padding: 14px 40px 20px 86px; }
   footer .small { margin-left: 6px; }
   /* Why the button is off, beside it. */
   footer .problem { flex: 1 1 400px; min-width: 0; }

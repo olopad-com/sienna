@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { copies } from '../core/files.ts';
 import { allowed, findLocations } from '../core/paths.ts';
-import type { Answer, Host } from '../shared/api.ts';
+import type { Outcome } from '../core/types.ts';
+import type { Answer, Ended, Host } from '../shared/api.ts';
 import { isSecret } from '../shared/secrets.ts';
 import { announce, serve } from './files.ts';
 import { DOWNLOADS, findUpdate, readStored, store } from './update.ts';
@@ -30,34 +32,59 @@ app.on('second-instance', () => {
 
 let service: UtilityProcess | null = null;
 let count = 0;
-const waiting = new Map<number, { method: string; resolve: (answer: Answer) => void }>();
+interface Waiting { method: string; /** The page that asked. */ page: number; resolve: (answer: Answer) => void }
+const waiting = new Map<number, Waiting>();
 /** Requests that change files. Sienna stays alive for them, also after its window is closed. */
 const CHANGES = new Set(['carry', 'remove', 'restore', 'undo', 'forget', 'backup', 'exportConversation']);
-const changing = (): boolean => [...waiting.values()].some((one) => CHANGES.has(one.method));
+const changes = (): Waiting[] => [...waiting.values()].filter((one) => CHANGES.has(one.method));
+/** To be quit as soon as the window is closed and nothing is being changed any more. */
 let leaving = false;
+const heard = ({ page }: Waiting): boolean => window?.webContents.id === page;
+
+/** How changes ended that nobody was there to hear of. Kept on disk for the next start. */
+const endedFile = (): string => path.join(app.getPath('userData'), 'ended.json');
+const ended = (): Ended[] => {
+  try {
+    return JSON.parse(fs.readFileSync(endedFile(), 'utf8')) as Ended[];
+  } catch {
+    return [];
+  }
+};
+
+function end(id: number, answer: Answer): void {
+  const one = waiting.get(id);
+  waiting.delete(id);
+  if (!one) return;
+  one.resolve(answer);
+  if (!CHANGES.has(one.method) || heard(one)) return;
+  try {
+    fs.writeFileSync(endedFile(), JSON.stringify([...ended(), { method: one.method, answer } satisfies Ended]));
+  } catch {
+    // The change itself is listed under Changes all the same.
+  }
+  window?.webContents.send('event:ended', null);
+}
 
 function startService(): UtilityProcess {
   const child = utilityProcess.fork(path.join(HERE, 'service.cjs'), [app.getPath('userData'), app.getVersion()], { serviceName: 'Sienna files' });
   child.on('message', (message: ({ id: number } & Answer) | { event: string; value: unknown }) => {
     if ('event' in message) return void window?.webContents.send(`event:${message.event}`, message.value);
-    waiting.get(message.id)?.resolve(message);
-    waiting.delete(message.id);
-    if (leaving && !changing()) app.quit();
+    end(message.id, message);
+    if (leaving && !window && !changes().length) app.quit();
   });
   child.on('exit', () => {
     service = null;
-    for (const { resolve } of waiting.values()) resolve({ ok: false, error: 'Sienna’s file process stopped. Try again.' });
-    waiting.clear();
-    if (leaving) app.quit();
+    for (const id of waiting.keys()) end(id, { ok: false, error: 'Sienna’s file process stopped. Try again.' });
+    if (leaving && !window) app.quit();
   });
   return child;
 }
 
-const ask = (method: string, args: unknown[]): Promise<Answer> =>
+const ask = (page: number, method: string, args: unknown[]): Promise<Answer> =>
   new Promise((resolve) => {
     service ??= startService();
     const id = ++count;
-    waiting.set(id, { method, resolve });
+    waiting.set(id, { method, page, resolve });
     service.postMessage({ id, method, args });
   });
 
@@ -94,6 +121,16 @@ const host: Host = {
     const { checkForUpdates, quiet } = await store(next);
     return { checkForUpdates, quiet };
   },
+  async earlier() {
+    const all = ended();
+    if (all.length) fs.rmSync(endedFile(), { force: true });
+    for (const { answer } of all) if (answer.ok && (answer.value as Outcome | null)?.file) saved.add((answer.value as Outcome).file as string);
+    return { running: changes().some((one) => !heard(one)), ended: all };
+  },
+  async close(sure) {
+    if (sure) window?.close();
+    else asked = leaving = false;
+  },
   update: findUpdate,
   chooseFolder: (title, start) => choose({ title, buttonLabel: 'Choose this folder', ...(start && fs.existsSync(start) ? { defaultPath: start } : {}), properties: ['openDirectory', 'createDirectory'] }),
   chooseBackup: () => choose({ title: 'Choose a backup', filters: FILTERS.backup, properties: ['openFile'] }),
@@ -109,7 +146,7 @@ const host: Host = {
     const real = allowed(file, roots);
     if (!real) throw new Error('That file is no longer there.');
     const to = await host.saveAs(path.basename(file), 'any');
-    if (to) await fsp.cp(real, to, { recursive: true, verbatimSymlinks: true, filter: (one) => !isSecret(one) });
+    if (to) await fsp.cp(real, to, { recursive: true, verbatimSymlinks: true, filter: async (one, at) => !isSecret(one) && copies(one, at) });
     return to;
   },
   async show(file) {
@@ -146,7 +183,7 @@ const host: Host = {
 
 const fromOurPage = (event: Electron.IpcMainInvokeEvent): boolean => event.senderFrame?.url.startsWith('sienna://app/') === true;
 
-ipcMain.handle('service', (event, method: string, args: unknown[]) => (fromOurPage(event) ? ask(method, args) : { ok: false, error: 'Refused' }));
+ipcMain.handle('service', (event, method: string, args: unknown[]) => (fromOurPage(event) ? ask(event.sender.id, method, args) : { ok: false, error: 'Refused' }));
 ipcMain.handle('host', async (event, method: string, args: unknown[]): Promise<Answer> => {
   if (!fromOurPage(event) || !Object.hasOwn(host, method)) return { ok: false, error: 'Refused' };
   try {
@@ -172,7 +209,11 @@ function lastPlace(): { width: number; height: number; x?: number; y?: number; m
 const isOn = (place: { x: number; y: number }, area: Electron.Rectangle): boolean =>
   place.x > area.x - 100 && place.y >= area.y - 10 && place.x < area.x + area.width - 200 && place.y < area.y + area.height - 100;
 
+/** Whether the person was told that Sienna isn't finished. Closing the window again then closes it, also when the page doesn't answer. */
+let asked = false;
+
 function openWindow(): void {
+  asked = false;
   const { maximized, ...place } = lastPlace();
   const mac = process.platform === 'darwin';
   const icon = path.join(HERE, '..', 'ui', 'icon.png');
@@ -186,8 +227,14 @@ function openWindow(): void {
   });
   if (maximized) window.maximize();
   window.once('ready-to-show', () => window?.show());
-  window.on('close', () => {
-    if (window) fs.writeFileSync(placeFile(), JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
+  window.on('close', (event) => {
+    if (window && !asked && changes().length) {
+      event.preventDefault();
+      asked = true;
+      if (window.isMinimized()) window.restore();
+      window.focus();
+      window.webContents.send('event:closing', null);
+    } else if (window) fs.writeFileSync(placeFile(), JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
   });
   window.on('closed', () => (window = null));
   const page = window.webContents;
@@ -220,7 +267,7 @@ void app.whenReady().then(() => {
   });
 });
 app.on('before-quit', (event) => {
-  if (!changing()) return;
+  if (!changes().length) return;
   event.preventDefault();
   leaving = true;
   window?.close();

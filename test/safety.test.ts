@@ -9,8 +9,11 @@ import yazl from 'yazl';
 import { bench, read, snapshot, there, type Bench } from './help.ts';
 import { backup, previewRestore, restore } from '../src/core/backup.ts';
 import { carry, planCarry, removeItem } from '../src/core/carry.ts';
+import { hasAllOf } from '../src/core/copy-transcript.ts';
+import { remove } from '../src/core/files.ts';
+import { inWords } from '../src/core/in-words.ts';
 import { takeBack } from '../src/core/journal.ts';
-import type { BackupOptions, CarryRequest } from '../src/core/types.ts';
+import type { BackupOptions, CarryRequest, Undone } from '../src/core/types.ts';
 import { listChanges, recover, undoChange } from '../src/core/undo.ts';
 import { ClaudeLibrary } from '../src/core/library.ts';
 import { findLocations, folderName } from '../src/core/paths.ts';
@@ -171,7 +174,7 @@ test('sharing and moving never turn a memory into a link to itself', async (t) =
   assert.deepEqual(await snapshot(b.root), before);
 
   await b.look();
-  const copied = await carry(b.library, b.journal, ask(linked, app, { mode: 'copy', conversations: false }));
+  const copied = await carry(b.library, b.journal, ask(linked, app, { mode: 'copy', notes: true, conversations: false }));
   for (const folder of [app, linked]) assert.deepEqual([await notesIn(b, folder), (await fsp.lstat(memory(b, folder))).isDirectory()], [notes, true], 'each has its own now');
   await b.journal.undo(copied.activityId!);
   assert.deepEqual(await snapshot(b.root), before);
@@ -409,6 +412,40 @@ test('a backup follows linked skills, and counts the links it leaves out', { ski
   assert.equal(await read(path.join(b.configDir, 'skills', 'mine', 'SKILL.md')), 'How to do it');
 });
 
+test('a backup goes on when files go, grow or can’t be read meanwhile, and says what is missing', async (t) => {
+  const b = await bench(t);
+  const pad = b.library.conversations(folderName(b.code('tide-clock'))).find((one) => one.scratchpad)!.scratchpad!;
+  const at = (name: string): string => path.join(pad, 'zz', name);
+  const options: BackupOptions = { scope: { kind: 'everything' }, conversations: true, scratchpads: true, dependencies: true, personal: true };
+  const file = path.join(path.dirname(b.root), 'busy.sienna');
+  await fsp.mkdir(at('closed'), { recursive: true });
+  const large = 'large\n'.repeat(400_000);
+  for (const [name, text] of [['gone.txt', 'x'], ['grows.txt', 'as it was'], ['grows-large.txt', large], ['locked.txt', 'x'], [path.join('closed', 'x.txt'), 'x']] as const) await fsp.writeFile(at(name), text);
+  const before = Number(/^\d+/.exec((await backup(b.library, options, file, 'test')).detail)?.[0]);
+
+  const canLock = process.platform !== 'win32' && process.getuid?.() !== 0;
+  if (canLock) for (const name of ['locked.txt', 'closed']) await fsp.chmod(at(name), 0);
+  let first = true;
+  const { detail } = await backup(b.library, options, file, 'test', () => {
+    if (first) for (const name of ['grows.txt', 'grows-large.txt']) fs.appendFileSync(at(name), ' and more');
+    if (first) fs.rmSync(at('gone.txt'));
+    first = false;
+  }).finally(() => canLock && fsp.chmod(at('closed'), 0o700));
+  assert.ok(detail.startsWith(`${before - (canLock ? 3 : 1)} files, `), detail);
+  assert.equal(/\. 2 files or folders could not be saved: .+ and others$/.test(detail), canLock, detail);
+  await fsp.rm(at(''), { recursive: true });
+  await b.look();
+  const { projects } = await previewRestore(b.library, file);
+  await restore(b.library, b.journal, { file, targets: projects.map((one) => ({ projectId: one.id, folder: one.suggestedFolder!, include: true })), personal: false, settings: false, mode: 'add' });
+  assert.deepEqual((await fsp.readdir(at(''))).sort(), ['grows-large.txt', 'grows.txt']);
+  assert.deepEqual([await read(at('grows.txt')), await read(at('grows-large.txt')) === `${large} and more`], ['as it was and more', true], 'as they were when their turn came');
+
+  // Where nothing can be written it ends, too, and leaves nothing behind.
+  await assert.rejects(backup(b.library, options, path.join(b.root, 'no such folder', 'x.sienna'), 'test'));
+  await assert.rejects(backup(b.library, options, file, 'test', ({ task }) => { if (task.startsWith('Checking')) throw new Error('stopped'); }), /stopped/);
+  assert.equal(await there(`${file}.part`), false);
+});
+
 /** New, empty project folders. */
 async function folders(b: Bench, ...names: string[]): Promise<string[]> {
   return Promise.all(names.map(async (name) => (await fsp.mkdir(b.code(name), { recursive: true }), b.code(name))));
@@ -418,7 +455,7 @@ const move = async (b: Bench, from: string, to: string, more: Partial<CarryReque
   await b.look();
   return activityId ?? '';
 };
-const undo = (b: Bench, id: string): Promise<string[]> => undoChange(b.library, b.journal, id);
+const undo = (b: Bench, id: string): Promise<Undone> => undoChange(b.library, b.journal, id);
 
 test('an undo that is cut off or fails is finished later, and can’t be forgotten before', async (t) => {
   const b = await bench(t);
@@ -591,6 +628,47 @@ test('what can’t be deleted on another drive is given back completely', { skip
   assert.deepEqual(await b.journal.list(), []);
 });
 
+test('undoing a copy also takes out a scratchpad that is read-only', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const b = await bench(t);
+  const [from, to] = [b.code('tide-clock'), b.code('river-clock')];
+  await fsp.mkdir(to);
+  const { scratchpad } = b.library.conversations(folderName(from)).find((one) => one.scratchpad)!;
+  t.after(() => fsp.chmod(scratchpad!, 0o755).catch(() => undefined));
+  await fsp.chmod(scratchpad!, 0o555);
+  const before = await snapshot(b.root);
+  const { activityId } = await carry(b.library, b.journal, { projectId: folderName(from), to, mode: 'copy', conversations: true, scratchpads: true, settings: true, updatePaths: true });
+  await b.journal.undo(activityId!);
+  assert.deepEqual(await snapshot(b.root), before);
+  // The same when the read-only one itself is taken away: it comes back as it was.
+  await b.look();
+  const again = await removeItem(b.library, b.journal, folderName(from), 'project');
+  await b.journal.undo(again.activityId!);
+  assert.deepEqual(await snapshot(b.root), before);
+  assert.equal((await fsp.stat(scratchpad!)).mode & 0o777, 0o555);
+});
+
+test('a folder on another drive that can’t be taken away keeps its permissions', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const b = await bench(t);
+  otherDrive(t, b);
+  const id = folderName(b.code('tide-clock'));
+  const above = b.library.at.tempRoots[0]!;
+  const pads = b.library.conversations(id).filter((one) => one.scratchpad).map((one) => one.scratchpad!);
+  t.after(() => fsp.chmod(above, 0o755).catch(() => undefined));
+  const look = async (): Promise<number[]> => Promise.all(pads.map(async (one) => (await fsp.stat(one)).mode & 0o777));
+  for (const one of pads) await fsp.chmod(one, 0o755);
+  const before = await snapshot(b.root);
+  for (const whole of [false, true]) { // Locked itself, or below something locked: then it is only noticed when it is deleted.
+    await fsp.chmod(above, 0o555);
+    const { access } = fsp;
+    if (whole) fsp.access = async () => undefined;
+    await assert.rejects(removeItem(b.library, b.journal, id, 'project'), whole ? /can’t be deleted/ : /EACCES/);
+    fsp.access = access;
+    assert.deepEqual(await look(), pads.map(() => 0o755));
+    await fsp.chmod(above, 0o755);
+    assert.deepEqual(await snapshot(b.root), before);
+  }
+});
+
 test('folders made in the shared temp folder are closed to others', { skip: process.platform === 'win32' }, async (t) => {
   const b = await bench(t);
   const id = folderName(b.code('tide-clock'));
@@ -711,7 +789,7 @@ test('undoing restored settings takes their programs out, whatever was changed s
   const now = JSON.parse(await read(settings));
   await fsp.rm(settings);
   await later(settings, JSON.stringify({ ...now, theme: 'dark', hooks: { SessionStart: [hook, mine] } }));
-  assert.deepEqual(await undo(b, activityId ?? ''), [settings]);
+  assert.deepEqual((await undo(b, activityId ?? '')).stayed, [settings]);
   assert.deepEqual(JSON.parse(await read(settings)), { hooks: { SessionStart: [mine] }, theme: 'dark' });
   assert.equal(await there(path.join(b.configDir, 'skills', 'x')), false);
 });
@@ -756,7 +834,7 @@ test('undoing a copy keeps a conversation that went on whole, and takes the othe
   const [on] = b.library.conversations(folderName(harbour)).filter((one) => one.scratchpad);
   assert.ok(on);
   await later(on.path, '{"type":"user"}\n');
-  assert.deepEqual(await undo(b, id), [on.path]);
+  assert.deepEqual((await undo(b, id)).stayed, [on.path]);
   await b.look();
   assert.deepEqual(b.library.conversations(folderName(harbour)).map((one) => one.sessionId), [on.sessionId]);
   assert.deepEqual((await fsp.readdir(b.data(harbour))).sort(), [on.sessionId, `${on.sessionId}.jsonl`]);
@@ -785,4 +863,188 @@ test('undoing a restore after more work keeps both versions of a conversation an
   const texts = await Promise.all(names.filter((name) => name.endsWith('.jsonl')).map((name) => read(path.join(b.data(clock), name))));
   assert.equal(texts.filter((text) => text.includes('a day of work')).length, 2);
   assert.match(await read(path.join(memory(b, clock), 'MEMORY.md')), /learned\.md/);
+});
+
+test('what the system refuses is said in words', (t) => {
+  const failed = (code: string, more: object = {}): Error => Object.assign(new Error(`${code}: what the system says`), { code, syscall: 'rename', ...more });
+  const { platform } = process;
+  t.after(() => Object.defineProperty(process, 'platform', { value: platform }));
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  assert.equal(inWords(failed('EACCES', { path: '/a/b', dest: '/c/b' })), 'Sienna is not allowed to open or change /a/b or /c/b. Look at its permissions, then try again.');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  assert.equal(inWords(failed('EPERM', { path: 'C:\\a', dest: 'D:\\a' })), 'C:\\a or D:\\a can’t be changed. Another program may be using it, or Sienna is not allowed to change it. Close programs that have it open, then try again.');
+  assert.equal(inWords(failed('ENOSPC')), 'The drive is full. Make some room, then try again.');
+  assert.equal(inWords(failed('EBUSY')), 'Another program is using one of the files. Close it, then try again.');
+  assert.equal(inWords(failed('ELOOP')), 'ELOOP: what the system says');
+  assert.equal(inWords(Object.assign(new Error('Claude is writing.'), { code: 'EACCES' })), 'Claude is writing.', 'what Sienna says itself stays');
+});
+
+const activity = async (b: Bench): Promise<string[]> => fsp.readdir(b.journal.folder).catch(() => []);
+
+test('a change that fails leaves nothing behind but what others wrote meanwhile', async (t) => {
+  const b = await bench(t);
+  const before = await snapshot(b.root);
+  const lock = `${b.library.at.configFile}.lock`;
+  const again = setInterval(() => void fsp.utimes(lock, new Date(), new Date()).catch(() => undefined), 500);
+  t.after(() => clearInterval(again));
+  await fsp.mkdir(lock);
+  await assert.rejects(carry(b.library, b.journal, ask(b.code('tide-clock'), b.code('harbour-clock'), { mode: 'copy' })), /busy writing its settings/);
+  clearInterval(again);
+  await fsp.rmdir(lock);
+  assert.deepEqual(await snapshot(b.root), before);
+  assert.deepEqual(await activity(b), []);
+
+  // Something was written in the old place while the change was under way, and it has no other place.
+  const file = path.join(b.data(b.code('tide-clock')), 'state.bin');
+  await fsp.writeFile(file, 'old');
+  await assert.rejects(b.journal.run('A change', '', async (change) => {
+    await change.setAside(file);
+    await fsp.writeFile(file, 'new');
+    throw new Error('It failed.');
+  }), /It failed/);
+  assert.equal(await read(file), 'old');
+  assert.deepEqual((await b.journal.list()).map((one) => [one.title, one.undone, one.interrupted]), [['A change', true, true]]);
+  const [kept] = await activity(b);
+  const inside = await fsp.readdir(path.join(b.journal.folder, kept ?? ''), { recursive: true, withFileTypes: true });
+  assert.deepEqual(await Promise.all(inside.filter((one) => one.name === 'state.bin').map((one) => read(path.join(one.parentPath, one.name)))), ['new']);
+});
+
+test('forgetting that is cut off goes on at the next start, and never leaves half a change to undo', async (t) => {
+  const b = await bench(t);
+  const activityId = (await removeItem(b.library, b.journal, folderName(b.code('tide-clock')), 'project')).activityId!;
+  const { rm } = fsp;
+  t.after(() => (fsp.rm = rm));
+  fsp.rm = async (file, options) => {
+    if (String(file).includes(activityId)) throw Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'rm' });
+    return rm(file, options);
+  };
+  await assert.rejects(b.journal.forget(activityId), /Some of its files are still there\. Sienna deletes them the next time it starts/);
+  assert.deepEqual(await b.journal.list(), []);
+  assert.equal((await activity(b)).length, 1);
+  fsp.rm = rm;
+  assert.deepEqual(await recover(b.library, b.journal), []);
+  assert.deepEqual(await activity(b), []);
+});
+
+test('a line of the journal that was cut off does not take the next one with it', async (t) => {
+  const b = await bench(t);
+  const before = await snapshot(b.root);
+  const id = await move(b, b.code('tide-clock'), b.code('harbour-clock'));
+  const file = path.join(b.journal.folder, id, 'journal.jsonl');
+  // The power went off while it was noted that all was done.
+  const text = await read(file);
+  await fsp.writeFile(file, text.slice(0, text.lastIndexOf('{"state"') + 12));
+  const { appendFile } = fsp;
+  t.after(() => (fsp.appendFile = appendFile));
+  let notes = 0;
+  fsp.appendFile = async (...args) => {
+    if (++notes > 3) throw new Error('off');
+    return appendFile(...args);
+  };
+  assert.deepEqual((await recover(b.library, b.journal)).map((one) => one.error), ['off']);
+  fsp.appendFile = appendFile;
+  const noted = (await read(file)).split('\n').flatMap((line) => { try { return Object.keys(JSON.parse(line)); } catch { return []; } }).filter((key) => key === 'reversed');
+  assert.equal(noted.length, 3, 'each of them can be read');
+  assert.deepEqual((await recover(b.library, b.journal)).map((one) => one.error), [null]);
+  assert.deepEqual(await snapshot(b.root), before);
+});
+
+test('a link whose drive is away stays when there is nothing to write', async (t) => {
+  const b = await bench(t);
+  const away = path.join(b.root, 'away', 'history.jsonl');
+  const history = path.join(b.configDir, 'history.jsonl');
+  await fsp.rm(history);
+  await fsp.symlink(away, history, 'file').catch((error: NodeJS.ErrnoException) => error.code === 'EPERM' ? t.skip('this Windows makes no links') : Promise.reject(error));
+  await move(b, b.code('tide-clock'), b.code('harbour-clock'));
+  assert.equal(await fsp.readlink(history), away);
+});
+
+test('undoing a share leaves a link that leads somewhere else by now', async (t) => {
+  const b = await bench(t);
+  const [bare] = await folders(b, 'bare') as [string];
+  const [map, boats, clock] = [b.code('harbour-map'), b.code('paper-boats'), b.code('tide-clock')];
+  const own = await notesIn(b, boats);
+  for (const [target, comesBack] of [[bare, false], [boats, true]] as const) {
+    const id = await move(b, map, target, { mode: 'share' });
+    const link = path.join(b.data(target), 'memory');
+    await fsp.unlink(link);
+    await fsp.symlink(path.join(b.data(clock), 'memory'), link, process.platform === 'win32' ? 'junction' : 'dir');
+    await b.look();
+    const { stayed, aside } = await undo(b, id);
+    assert.deepEqual({ stayed, aside }, comesBack ? { stayed: [], aside: [link] } : { stayed: [link], aside: [] });
+    if (comesBack) assert.deepEqual(await notesIn(b, target), own);
+    else assert.equal(await fsp.realpath(link), await fsp.realpath(path.join(b.data(clock), 'memory')));
+    await b.look();
+  }
+});
+
+test('a note that is not UTF-8 keeps every byte when its folder is updated, and when that is undone', async (t) => {
+  const b = await bench(t);
+  const [from, to] = [b.code('tide-clock'), b.code('harbour-clock')];
+  const old = Buffer.concat([Buffer.from([0x43, 0x61, 0x66, 0xe9]), Buffer.from(` lies in ${from}/src\nand – this line is UTF-8: ${from}\n`)]);
+  await fsp.writeFile(path.join(memory(b, from), 'old.md'), old);
+  await b.look();
+  const before = await snapshot(b.root);
+  const id = await move(b, from, to);
+  const now = Buffer.concat([Buffer.from([0x43, 0x61, 0x66, 0xe9]), Buffer.from(` lies in ${to}/src\nand – this line is UTF-8: ${to}\n`)]);
+  assert.deepEqual(await fsp.readFile(path.join(memory(b, to), 'old.md')), now);
+  await undo(b, id);
+  assert.deepEqual(await snapshot(b.root), before);
+
+  // With a line written since, only the others are turned back.
+  await b.look();
+  const second = await move(b, from, to);
+  await fsp.appendFile(path.join(memory(b, to), 'old.md'), Buffer.from([0xfc, 0x0a]));
+  await undo(b, second);
+  assert.deepEqual(await fsp.readFile(path.join(memory(b, from), 'old.md')), Buffer.concat([old, Buffer.from([0xfc, 0x0a])]));
+});
+
+test('what is in use is given up after a moment, however deep it lies', async (t) => {
+  const b = await bench(t);
+  const deep = path.join(b.root, 'a', 'b', 'c', 'd');
+  await fsp.mkdir(deep, { recursive: true });
+  await fsp.writeFile(path.join(deep, 'held.txt'), 'x');
+  const { rm } = fsp;
+  t.after(() => (fsp.rm = rm));
+  let tries = 0;
+  fsp.rm = async (file, options) => {
+    assert.equal(options?.maxRetries, undefined, 'Node tries again in every folder on the way');
+    if (++tries < 4) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    return rm(file, options);
+  };
+  await remove(path.join(b.root, 'a'));
+  assert.equal(await there(deep), false);
+  tries = -Infinity;
+  const started = Date.now();
+  await assert.rejects(remove(path.join(b.root, 'a')), /EBUSY/);
+  assert.ok(Date.now() - started < 5000);
+  fsp.rm = rm;
+});
+
+test('two conversations that can’t be read are a failed comparison, not the end of Sienna', async (t) => {
+  const b = await bench(t);
+  // An error of a file that nobody has begun to read would stop the whole process.
+  await assert.rejects(hasAllOf(path.join(b.root, 'one'), path.join(b.root, 'two'), 'a', 'b'), /ENOENT/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+});
+
+test('moving into a project whose folder is closed changes nothing, and leaves nothing to put back', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const b = await bench(t);
+  const [from, to] = [b.code('tide-clock'), b.code('harbour-map')];
+  const before = await snapshot(b.root);
+  t.after(() => fsp.chmod(b.data(to), 0o755).catch(() => undefined));
+  await fsp.chmod(b.data(to), 0);
+  await b.look();
+  await assert.rejects(carry(b.library, b.journal, ask(from, to)));
+  await fsp.chmod(b.data(to), 0o755);
+  assert.deepEqual(await snapshot(b.root), before);
+  assert.deepEqual([await b.journal.unfinished(), await activity(b)], [false, []]);
+
+  // Closed only for looking: what lies in the old one can't be moved, and it must not say so.
+  t.after(() => fsp.chmod(b.data(from), 0o755).catch(() => undefined));
+  await fsp.chmod(b.data(from), 0o300);
+  await b.look();
+  await assert.rejects(carry(b.library, b.journal, ask(from, to)), /EACCES/);
+  await fsp.chmod(b.data(from), 0o755);
+  assert.deepEqual(await snapshot(b.root), before);
 });

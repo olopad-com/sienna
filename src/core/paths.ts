@@ -140,9 +140,13 @@ export function replaceFolder(text: string, from: string, to: string): { text: s
   const escape = (part: string): string => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const drive = /^([A-Za-z]):\\/.exec(from)?.[1];
   // Claude also writes `C:\code\app` as `C:/code/app`, as `/c/code/app` in Git's shell and with double strokes in JSON.
-  const folder = drive ? `(?:${drive}:|/${drive}(?=/))${from.slice(2).split('\\').map(escape).join('(?:\\\\{1,2}|/)')}` : escape(from);
+  const strokes = (part: string): string => (drive ? part.split('\\').map(escape).join('(?:\\\\{1,2}|/)') : escape(part));
+  const folder = drive ? `(?:${drive}:|/${drive}(?=/))${strokes(from.slice(2))}` : escape(from);
+  // From `/code/app` to `/code/app (2)`, a text that has the new name already keeps it.
+  const isLonger = to.length > from.length && (drive ? to.toLowerCase().startsWith(from.toLowerCase()) : to.startsWith(from));
+  const isNew = isLonger ? `(?!${strokes(to.slice(from.length))}(?![\\w-]|\\.\\w))` : '';
   // `/code/app` must not match inside `/code/app-api`, `/code/app.bak` or `/old/code/app`.
-  const pattern = new RegExp(`(?<![\\w.-])${folder}(?![\\w-]|\\.\\w)`, drive ? 'gi' : 'g');
+  const pattern = new RegExp(`(?<![\\w.-])${folder}${isNew}(?![\\w-]|\\.\\w)`, drive ? 'gi' : 'g');
   let count = 0;
   const replaced = text.replace(pattern, (found) => {
     count++;

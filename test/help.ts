@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { makeSample, type Sample } from '../scripts/sample-library.ts';
+import { remove } from '../src/core/files.ts';
 import { Journal } from '../src/core/journal.ts';
 import { ClaudeLibrary } from '../src/core/library.ts';
 import { findLocations, folderName } from '../src/core/paths.ts';
@@ -28,26 +29,31 @@ export async function openLibrary(sample: Sample): Promise<ClaudeLibrary> {
 
 export async function bench(t: TestContext): Promise<Bench> {
   const root = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'sienna-test-')));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  t.after(() => remove(root)); // Also what is read-only.
   const sample = await makeSample(path.join(root, 'sample'));
   const library = await openLibrary(sample);
-  return {
+  const b: Bench = {
     ...sample, library, journal: new Journal(path.join(root, 'app-data')),
     look: async () => {
-      library.forget();
-      await library.scan();
-      for (const project of library.projects) await library.files(project.id);
+      b.library.forget();
+      await b.library.scan();
+      for (const project of b.library.projects) await b.library.files(project.id);
     },
     data: (folder) => path.join(library.at.projectsDir, folderName(folder)),
   };
+  return b;
 }
 
 /** Every path below a folder with its content, so that two moments can be compared exactly. */
 export function snapshot(root: string): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
+  // Node's own way of reading everything below a folder follows links, also round in circles.
+  const folders = [root];
+  const entries = function* (): Generator<fs.Dirent> { for (let one; (one = folders.pop()) !== undefined; ) yield* fs.readdirSync(one, { withFileTypes: true }); };
+  for (const entry of entries()) {
     const full = path.join(entry.parentPath, entry.name);
     const name = path.relative(root, full);
+    if (entry.isDirectory()) folders.push(full);
     if (entry.isSymbolicLink()) result[name] = `link ${fs.readlinkSync(full)}`;
     else if (entry.isDirectory()) result[name] = 'folder';
     // Claude Code rewrites its settings file all the time: what it says matters, not its bytes.

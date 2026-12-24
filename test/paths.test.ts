@@ -30,6 +30,13 @@ test('a folder is only replaced where it is really that folder', () => {
   assert.equal(count, 2);
 });
 
+test('a new name that begins with the old one is only put where it isn’t yet', () => {
+  const twice = (text: string, from: string, to: string): string => replaceFolder(replaceFolder(text, from, to).text, from, to).text;
+  assert.equal(twice('/code/app/x and /code/app copy/y, /code/app copy2 and /code/app', '/code/app', '/code/app copy'), '/code/app copy/x and /code/app copy/y, /code/app copy copy2 and /code/app copy');
+  assert.equal(twice('/code/app/x', '/code/app', '/code/app (2)'), '/code/app (2)/x');
+  assert.equal(twice('C:\\code\\app\\x c:/code/app (2)/y /c/code/app/z "C:\\\\code\\\\app"', 'C:\\code\\app', 'C:\\code\\App (2)'), 'C:\\code\\App (2)\\x c:/code/app (2)/y /c/code/App (2)/z "C:\\\\code\\\\App (2)"');
+});
+
 test('only two dots alone lead out of a folder', () => {
   for (const [child, inside] of [['..draft', true], ['...', true], ['..more/x', true], ['a/../b', true], ['..', false], ['../c', false], ['a/../../c', false]] as const) assert.equal(isInside(path.join('/a', 'b') + path.sep + child, path.join('/a', 'b')), inside, child);
 });

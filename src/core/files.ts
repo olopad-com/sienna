@@ -1,4 +1,5 @@
 /** Small file-system helpers. Nothing here follows a link it was not told to follow. */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -29,13 +30,13 @@ const DEPENDENCY_FOLDERS = new Set([
 ]);
 
 /** Names that only mean "downloaded" when the matching package file sits beside them. */
-const DEPENDENCY_FOLDERS_BESIDE: Record<string, string[]> = {
-  vendor: ['composer.json', 'go.mod', 'Gemfile'],
-  target: ['Cargo.toml', 'pom.xml'],
-};
+const DEPENDENCY_FOLDERS_BESIDE = new Map([
+  ['vendor', ['composer.json', 'go.mod', 'Gemfile']],
+  ['target', ['Cargo.toml', 'pom.xml']],
+]);
 
 export const isDependencyFolder = (name: string, siblings: Set<string>): boolean =>
-  DEPENDENCY_FOLDERS.has(name) || (DEPENDENCY_FOLDERS_BESIDE[name]?.some((file) => siblings.has(file)) ?? false);
+  DEPENDENCY_FOLDERS.has(name) || (DEPENDENCY_FOLDERS_BESIDE.get(name)?.some((file) => siblings.has(file)) ?? false);
 
 export async function exists(file: string): Promise<boolean> {
   return fsp.lstat(file).then(() => true, () => false);
@@ -48,9 +49,22 @@ export async function present(file: string): Promise<boolean> {
 
 /** For `.catch`: a value for what isn't there, while every other error goes on. */
 export const orIfMissing = <T>(value: T) => (error: unknown): T => {
-  if (['ENOENT', 'ENOTDIR'].includes(codeOf(error))) return value;
+  if (isGone(error)) return value;
   throw error;
 };
+
+/** Not there, or no longer. Nothing can be there under a name that is too long. */
+export const isGone = (error: unknown): boolean => ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG'].includes(codeOf(error));
+
+/** Whether something can be put into a folder, or taken out of it. */
+export async function isOpen(folder: string): Promise<boolean> {
+  return fsp.access(folder, fsp.constants.W_OK | fsp.constants.X_OK).then(() => true, () => false);
+}
+
+/** A file, or a link that leads to one. */
+export async function isFile(file: string): Promise<boolean> {
+  return fsp.stat(file).then((stat) => stat.isFile(), () => false);
+}
 
 export async function isFolder(file: string): Promise<boolean> {
   return fsp.stat(file).then((stat) => stat.isDirectory(), () => false);
@@ -60,9 +74,13 @@ export async function listFolder(folder: string): Promise<fs.Dirent[]> {
   return fsp.readdir(folder, { withFileTypes: true }).catch(() => []);
 }
 
-/** Every file below a folder. With `bundle`, dependency folders come back as one entry each. */
-export async function walk(root: string, options: { bundle?: boolean } = {}): Promise<{ files: Entry[]; bundles: Bundle[] }> {
+/** On Linux a name can be any bytes. One that is no text comes with this sign in it, and nothing is found under that. */
+const garbled = (name: string): boolean => name.includes('\ufffd');
+
+/** Every file below a folder, the folders with nothing in them, and what can't be read. With `bundle`, dependency folders come back as one entry each. */
+export async function walk(root: string, options: { bundle?: boolean } = {}): Promise<{ files: Entry[]; bundles: Bundle[]; empty: string[]; closed: string[] }> {
   const files: Entry[] = [];
+  const [empty, closed]: [string[], string[]] = [[], []];
   const bundles: Bundle[] = [];
 
   // This runs in a process of its own, where asking the disk directly is ten times
@@ -76,9 +94,11 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
     let entries: fs.Dirent[] = [];
     try {
       entries = fs.readdirSync(folder, { withFileTypes: true });
-    } catch {
-      return; // Not there, or not ours to read.
+    } catch (error) {
+      if (!isGone(error) || garbled(folder)) closed.push(folder);
+      return;
     }
+    if (!entries.length && prefix) empty.push(prefix.slice(0, -1));
     const names = new Set(entries.map((entry) => entry.name));
     const folders: (() => Promise<void>)[] = [];
     for (const entry of entries) {
@@ -93,8 +113,9 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
         const stat = fs.lstatSync(full);
         const link = entry.isSymbolicLink() ? fs.readlinkSync(full) : null;
         files.push({ file, path: full, bytes: link === null ? stat.size : 0, modified: stat.mtimeMs, mode: stat.mode, link });
-      } catch {
-        // Deleted while we were looking: Claude Code may be running.
+      } catch (error) {
+        // Most often it was deleted while we were looking: Claude Code may be running.
+        if (!isGone(error) || garbled(entry.name)) closed.push(full);
       }
     }
     for (const next of folders) await next();
@@ -102,6 +123,7 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
 
   async function bundleUp(folder: string, file: string): Promise<void> {
     const inside = await walk(folder);
+    if (![inside.files, inside.empty, inside.closed].some((one) => one.length)) return void empty.push(file);
     let modified = 0;
     let bytes = 0;
     for (const entry of inside.files) {
@@ -112,7 +134,7 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
   }
 
   await visit(root, '');
-  return { files, bundles };
+  return { files, bundles, empty, closed };
 }
 
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
@@ -174,24 +196,62 @@ export async function replaceWith(source: string, file: string): Promise<void> {
   await rename(part, file);
 }
 
-/** Deletes a file or folder, also one that holds read-only folders, as package caches do. */
+/**
+ * Deletes a file or folder, also one that holds read-only folders, as package
+ * caches do. What is in use may be free in a moment. Node's own way of trying
+ * again does so in every folder on the way there, which can take hours.
+ */
 export async function remove(target: string): Promise<void> {
-  try {
-    await fsp.rm(target, { recursive: true, force: true, maxRetries: 5 });
-  } catch (error) {
-    if (!['EACCES', 'EPERM'].includes(codeOf(error))) throw error;
-    await unlock(target);
-    await fsp.rm(target, { recursive: true, force: true, maxRetries: 5 });
+  const until = Date.now() + 2500;
+  let unlocked = false;
+  for (let pause = 50; ; pause *= 2) {
+    try {
+      return await fsp.rm(target, { recursive: true, force: true });
+    } catch (error) {
+      if (isGone(error) && !(await present(target))) return; // A file lies where its folder should be.
+      const refused = ['EACCES', 'EPERM'].includes(codeOf(error));
+      if (refused && !unlocked) {
+        await unlock(target);
+        unlocked = true;
+        continue;
+      }
+      if (!(refused ? process.platform === 'win32' : ['EBUSY', 'ENOTEMPTY', 'EMFILE', 'ENFILE'].includes(codeOf(error))) || Date.now() + pause > until) throw error;
+      await wait(pause);
+    }
   }
 }
 
+/** Whether its owner may look into a folder, and put things in and take them out. */
+export const isOwners = (mode: number): boolean => process.platform === 'win32' || (mode & OWNER) === OWNER;
+export const OWNER = 0o700;
+
+/** Only adds what the owner lacks, so that the old mode can still be told. */
 async function unlock(target: string): Promise<void> {
   const stat = await fsp.lstat(target).catch(() => null);
   if (!stat || stat.isSymbolicLink()) return;
   if (!stat.isDirectory()) return void (process.platform === 'win32' && (await fsp.chmod(target, 0o600).catch(() => undefined)));
-  await fsp.chmod(target, 0o700).catch(() => undefined);
+  if (!isOwners(stat.mode)) await fsp.chmod(target, (stat.mode & 0o7777) | OWNER).catch(() => undefined);
   for (const entry of await listFolder(target)) await unlock(path.join(target, entry.name));
 }
+
+/** A text to be written again. One that isn't all UTF-8 comes as its bytes, each as one character, and is then `raw`. */
+export function decode(bytes: Buffer, raw?: boolean): { text: string; raw: boolean } {
+  const text = raw ? '' : bytes.toString('utf8');
+  return raw || !Buffer.from(text).equals(bytes) ? { text: bytes.toString('latin1'), raw: true } : { text, raw: false };
+}
+export const encode = (text: string, raw: boolean): Buffer => Buffer.from(text, raw ? 'latin1' : 'utf8');
+/** The same words as they stand in a raw text. */
+export const asRaw = (text: string): string => Buffer.from(text).toString('latin1');
+
+/** The same edit for one line of a raw text. Most of its lines are UTF-8 all the same. */
+export const editRaw = (edit: (line: string) => string | null) => (line: string): string | null => {
+  const text = Buffer.from(line, 'latin1').toString('utf8');
+  const fine = asRaw(text) === line;
+  const now = edit(fine ? text : line);
+  if (now === null) return null;
+  if (fine) return asRaw(now);
+  return [...now].every((sign) => sign <= '\xff') ? now : line;
+};
 
 /** True when two names lead to one file or folder: `App` and `app` do on macOS and Windows. */
 export async function samePlace(a: string, b: string): Promise<boolean> {
@@ -200,10 +260,24 @@ export async function samePlace(a: string, b: string): Promise<boolean> {
 }
 
 /** Where a file or copy is built before it takes its real name. Always the same place, so that a crash leaves nothing unknown behind. */
-export const unfinished = (to: string): string => `${to}.sienna-part`;
+export function unfinished(to: string): string {
+  const name = path.basename(to);
+  // A name has room for 255 bytes, and some use all of it.
+  const short = Buffer.byteLength(name) > 240 ? createHash('sha256').update(name).digest('hex') : name;
+  return path.join(path.dirname(to), `${short}.sienna-part`);
+}
 
 /** Folders Sienna makes hold conversations or lie in the shared temp folder, so nobody else may look inside. */
-const makeFolder = (folder: string): Promise<unknown> => fsp.mkdir(folder, { recursive: true, mode: 0o700 });
+export async function makeFolder(folder: string): Promise<void> {
+  try {
+    await fsp.mkdir(folder, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    let at = folder;
+    while (!(await present(at)) && path.dirname(at) !== at) at = path.dirname(at);
+    if (await isFolder(at)) throw error;
+    throw Object.assign(new Error(`${at} is in the way, because a folder has to be there. Move or rename it, then try again.`), { code: codeOf(error) });
+  }
+}
 
 /** Waits until a file, or everything in a folder, is really on the disk and survives a power cut. */
 export async function settle(target: string): Promise<void> {
@@ -220,9 +294,27 @@ export async function settle(target: string): Promise<void> {
 }
 
 /** The same for the names in one folder. Not every system can, and Windows does it by itself. */
-async function settleFolder(folder: string): Promise<void> {
+export async function settleFolder(folder: string): Promise<void> {
   const handle = process.platform === 'win32' ? null : await fsp.open(folder).catch(() => null);
   await handle?.sync().catch(() => undefined).finally(() => handle.close());
+}
+
+/** A read-only folder only goes to another place when it is opened up for that moment, because it also says what is above it. */
+async function renameOpened(from: string, to: string): Promise<void> {
+  try {
+    return await rename(from, to);
+  } catch (error) {
+    const stat = process.platform !== 'win32' && codeOf(error) === 'EACCES' ? await fsp.lstat(from).catch(() => null) : null;
+    if (!stat?.isDirectory() || stat.mode & 0o200) throw error;
+    await fsp.chmod(from, (stat.mode & 0o7777) | 0o200);
+    try {
+      await rename(from, to);
+    } catch (again) {
+      await fsp.chmod(from, stat.mode & 0o7777);
+      throw again;
+    }
+    await fsp.chmod(to, stat.mode & 0o7777);
+  }
 }
 
 /**
@@ -233,11 +325,12 @@ export async function move(from: string, to: string): Promise<void> {
   await makeFolder(path.dirname(to));
   if ((await present(to)) && !(await samePlace(from, to))) throw new Error(`${to} already exists`);
   try {
-    await rename(from, to);
+    await renameOpened(from, to);
     return await Promise.all([from, to].map((one) => settleFolder(path.dirname(one)))).then(() => undefined);
   } catch (error) {
     if (codeOf(error) !== 'EXDEV') throw error;
   }
+  await fsp.access(path.dirname(from), fsp.constants.W_OK); // Otherwise it could not be deleted in the end.
   const part = unfinished(to);
   try {
     await remove(part);
@@ -255,7 +348,7 @@ export async function move(from: string, to: string): Promise<void> {
     // Some of it is not ours to delete: give back what is already gone.
     await fillIn(to, from);
     await remove(to);
-    throw new Error(`${from} can’t be moved, because part of it can’t be deleted (${codeOf(error)}).`);
+    throw Object.assign(new Error(`${from} can’t be moved, because part of it can’t be deleted (${codeOf(error)}).`), { code: codeOf(error) });
   }
 }
 
@@ -270,14 +363,54 @@ export async function freeName(file: string): Promise<string> {
 /** Copies what is missing in `to`, and leaves what is there alone, links that lead nowhere included. */
 async function fillIn(from: string, to: string): Promise<void> {
   if (!(await present(to))) return copy(from, to);
-  if (!(await fsp.lstat(from)).isDirectory()) return;
+  const stat = await fsp.lstat(from);
+  if (!stat.isDirectory()) return;
   for (const entry of await listFolder(from)) await fillIn(path.join(from, entry.name), path.join(to, entry.name));
+  // Trying to delete it has opened it up.
+  await fsp.chmod(to, stat.mode & 0o7777).catch(() => undefined);
 }
 
-/** Copies a file or folder. Links are copied as links; dates are kept, because Claude Code sorts by them. */
-export async function copy(from: string, to: string): Promise<void> {
+/** Told about each file or folder that can't be read. */
+export type LeaveOut = (at: string) => void;
+/** Told how many bytes were read, so that a person can see it go on. */
+export type Seen = (bytes: number) => void;
+
+/**
+ * Copies a file or folder. Links are copied as links; dates are kept, because
+ * Claude Code sorts by them. With `leaveOut`, what can't be read is left out
+ * instead of stopping everything.
+ */
+export async function copy(from: string, to: string, leaveOut?: LeaveOut, seen?: Seen): Promise<void> {
+  const filter = async (one: string, at: string): Promise<boolean> => {
+    if (!(await copies(one, at))) return false;
+    if (leaveOut && !(await canRead(one))) {
+      leaveOut(one);
+      return false;
+    }
+    if (seen) seen(await fsp.lstat(one).then((stat) => (stat.isFile() ? stat.size : 0), () => 0));
+    return true;
+  };
   await makeFolder(path.dirname(to));
-  await fsp.cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false, ...(process.platform === 'win32' ? { filter: notJunction } : {}) });
+  await fsp.cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false, filter });
+}
+
+/** Whether a file can be opened, or a folder with all that is in it. A link is only copied, never followed. */
+export async function canRead(at: string): Promise<boolean> {
+  const stat = await fsp.lstat(at).catch(() => null);
+  if (!stat || stat.isSymbolicLink()) return stat !== null;
+  const { R_OK, X_OK } = fsp.constants;
+  // Windows only says so when a file is opened.
+  if (process.platform === 'win32' && stat.isFile()) return fsp.open(at).then((file) => file.close().then(() => true), () => false);
+  return fsp.access(at, stat.isDirectory() ? R_OK | X_OK : R_OK).then(() => true, () => false);
+}
+
+/** For `cp`: what it can't copy by itself. */
+export const copies = (from: string, to: string): Promise<boolean> => (process.platform === 'win32' ? notJunction(from, to) : canCopy(from));
+
+/** Programs that ran leave sockets and pipes behind. They hold nothing, and `cp` stops at them. */
+async function canCopy(from: string): Promise<boolean> {
+  const stat = await fsp.lstat(from);
+  return stat.isFile() || stat.isDirectory() || stat.isSymbolicLink();
 }
 
 /** Copies a junction as one. `cp` would make a symbolic link of it, which Windows only allows to administrators. */
@@ -333,8 +466,9 @@ export async function sameContent(a: string, b: string, first?: number): Promise
   if (first === undefined && sizeA.size !== sizeB.size) return false;
   const end = first ?? sizeA.size;
   const one = await fsp.open(a);
-  const two = await fsp.open(b);
+  let two: fsp.FileHandle | undefined;
   try {
+    two = await fsp.open(b);
     const size = 1 << 18;
     const left = Buffer.alloc(size);
     const right = Buffer.alloc(size);
@@ -347,6 +481,6 @@ export async function sameContent(a: string, b: string, first?: number): Promise
     }
     return true;
   } finally {
-    await Promise.all([one.close(), two.close()]);
+    await Promise.all([one.close(), two?.close()]);
   }
 }

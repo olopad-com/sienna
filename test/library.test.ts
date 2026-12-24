@@ -457,3 +457,23 @@ test('a conversation that Claude Code deleted is gone everywhere', async (t) => 
   await assert.rejects(library.transcript(id, other.sessionId), /^Error: That conversation is no longer there\.$/);
   assert.equal(library.conversations(id).length, 1);
 });
+
+test('a typing mistake in settings.json keeps nothing from being shown', async (t) => {
+  const b = await bench(t);
+  const before = b.library.projects.length;
+  for (const text of ['{\n  "cleanupPeriodDays": 30,\n}\n', '', 'null']) {
+    await fsp.writeFile(path.join(b.configDir, 'settings.json'), text);
+    await b.look();
+    assert.deepEqual([b.library.projects.length, (await b.library.scan()).retentionDays], [before, 30]);
+  }
+});
+
+test('a conversation whose file became a folder is gone', async (t) => {
+  const b = await bench(t);
+  const id = folderName(b.code('tide-clock'));
+  const [one, ...others] = b.library.conversations(id);
+  await fsp.rm(one!.path);
+  await fsp.mkdir(one!.path);
+  await b.look();
+  assert.equal(b.library.conversations(id).length, others.length);
+});
