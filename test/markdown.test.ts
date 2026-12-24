@@ -39,6 +39,8 @@ test('nothing in a text becomes markup', () => {
   assert.match(toHtml('![chart](chart.png)', { folder: '/memory' }), /<img src="[^"]+chart\.png" alt="chart"/);
   const image = (text: string) => /src="([^"]+)"/.exec(toHtml(text, { folder: '/memory' }))?.[1];
   assert.equal(image('![](</memory/été mon.png>)'), image('![](<été mon.png>)'), 'a full path leads to the same file');
+  assert.equal(decodeURIComponent(image('![](C:/memory/mon.png)')!), 'sienna://file/?path=C:/memory/mon.png', 'a drive is no kind of address');
+  assert.equal(decodeURIComponent(image('![](<c:\\memory\\my mon.png>)')!), 'sienna://file/?path=c:\\memory\\my mon.png');
   for (const url of ['https://example.org/a.png', '//example.org/a.png', '/\\example.org/a.png', '\\\\\\\\example.org/a.png']) {
     const html = toHtml(`![](${url})`, { folder: '/memory' });
     assert.doesNotMatch(html, /<img/, 'no picture comes from the network');

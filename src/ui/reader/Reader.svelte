@@ -95,7 +95,17 @@
 
   function look(): void {
     clearTimeout(timer);
-    timer = setTimeout(() => reading.find(typed), to - from > 4_000_000 ? 140 : 0);
+    timer = setTimeout(search, to - from > 4_000_000 ? 140 : 0);
+  }
+  function search(): void {
+    clearTimeout(timer);
+    timer = undefined;
+    reading.find(typed);
+  }
+  /** What was typed a moment ago is looked for before anything is done with it. */
+  function go(step: 1 | -1): void {
+    if (timer) search();
+    reading.go(step);
   }
   function clear(): void {
     typed = '';
@@ -105,12 +115,13 @@
   /** The button goes away while it works, so whoever pressed it goes on in the field. */
   function lookOn(): void {
     field?.focus();
+    if (timer) search();
     void reading.findOn();
   }
   function fieldKeys(event: KeyboardEvent): void {
     if (event.key === 'Enter') {
       event.preventDefault();
-      reading.go(event.shiftKey ? -1 : 1);
+      go(event.shiftKey ? -1 : 1);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       if (typed) clear();
@@ -132,9 +143,9 @@
       reading.unchoose();
       field?.focus();
       field?.select();
-    } else if (reading.query && (key === 'f3' || (key === 'g' && held))) {
+    } else if (typed && (key === 'f3' || (key === 'g' && held))) {
       event.preventDefault();
-      reading.go(event.shiftKey ? -1 : 1);
+      go(event.shiftKey ? -1 : 1);
     }
   }, { capture: true }));
 
@@ -158,8 +169,8 @@
         <input bind:this={field} bind:value={typed} oninput={look} onkeydown={fieldKeys} aria-label="Find in this file" placeholder="Find in this file" spellcheck="false" />
         {#if reading.query}
           <span class="count">{matches}</span>
-          <button title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found} onclick={() => reading.go(-1)}><Previous size={18} /></button>
-          <button title="Next match (Enter)" aria-label="Next match" disabled={!found} onclick={() => reading.go(1)}><Next size={18} /></button>
+          <button title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!found} onclick={() => go(-1)}><Previous size={18} /></button>
+          <button title="Next match (Enter)" aria-label="Next match" disabled={!found} onclick={() => go(1)}><Next size={18} /></button>
           <button title="Clear (Esc)" aria-label="Clear what is searched" onclick={clear}><X size={18} /></button>
         {/if}
         <span class="hidden" role="status">{reading.query && told}</span>
@@ -279,6 +290,7 @@
     .find.used { flex-basis: 250px; }
     .well, .dock { margin-inline: 10px; }
     footer { padding: 8px 10px; gap: 10px; min-height: 52px; }
+    .story:not(.besides) { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: 18px; }
     .ends .word { display: none; }
     .ends .button { width: 36px; padding: 0; }
   }

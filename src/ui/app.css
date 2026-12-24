@@ -15,6 +15,8 @@
   --hover: #363f49;
   --rule: #424c57;
   --cast: -18px 0 44px -10px rgb(0 0 0 / 0.75);
+  /* How much of the top right corner the system's window buttons cover, over everything. */
+  --window-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
 
   --ink: #f1f4f6;
   --reading: #dce1e6;

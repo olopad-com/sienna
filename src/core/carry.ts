@@ -8,12 +8,12 @@
 import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { keyLike, mergeSettings, readConfig, shareableSettings } from './config-file.ts';
+import { folderOf, keyFor, keyLike, mergeSettings, readConfig, settingsOf, shareableSettings } from './config-file.ts';
 import { copyTranscript } from './copy-transcript.ts';
-import { exists, freeName, isFolder, linkChain, listFolder, sameContent, samePlace } from './files.ts';
+import { asFiled, exists, freeName, isFolder, linkChain, listFolder, sameContent, samePlace } from './files.ts';
 import type { Change, Journal } from './journal.ts';
 import type { ClaudeLibrary } from './library.ts';
-import { folderName, isInside, memoryRoot, replaceFolder, SESSION_ID, shortScratchpadName } from './paths.ts';
+import { anyCase, folderName, isInside, memoryRoot, replaceFolder, SESSION_ID, shortScratchpadName } from './paths.ts';
 import { count } from '../shared/format.ts';
 import type { CarryPlan, CarryRequest, Outcome, PlanLine, Problem, Project } from './types.ts';
 
@@ -45,9 +45,13 @@ function below(library: ClaudeLibrary, project: Project): Project[] {
   return folder ? library.projects.filter((one) => one.id !== project.id && one.folder && isInside(one.folder, folder)) : [];
 }
 
+/** The project that is in a folder already, if it is another one. */
+const projectIn = (library: ClaudeLibrary, project: Project, folder: string): Project | undefined =>
+  library.projects.find((one) => one !== project && one.id === library.idOf(folder));
+
 export async function planCarry(library: ClaudeLibrary, request: CarryRequest): Promise<CarryPlan> {
   const project = library.project(request.projectId);
-  const to = path.resolve(request.to);
+  const to = await asFiled(request.to);
   const root = memoryRoot(to);
   const from = project.folder;
   const problems: Problem[] = [];
@@ -55,14 +59,14 @@ export async function planCarry(library: ClaudeLibrary, request: CarryRequest): 
   const stop = (text: string): void => void problems.push({ level: 'stop', text });
   const note = (text: string): void => void problems.push({ level: 'note', text });
 
-  const target = library.projects.find((one) => one.id === folderName(root));
-  const targetHere = library.projects.find((one) => one.id === folderName(to));
+  const target = projectIn(library, project, root);
+  const targetHere = projectIn(library, project, to);
   const notes = library.notes(project.id);
   const nested = request.mode === 'share' ? [] : below(library, project);
   const sessions = library.conversations(project.id);
 
   if (!(await isFolder(to))) stop('That folder does not exist. Create or rename it first, then choose it here.');
-  else if (folderName(to) === project.id) stop('That is the folder this project is already filed under.');
+  else if (from === to || folderName(to) === project.id) stop('That is the folder this project is already filed under.');
   if (request.mode === 'move' && !from) note('Sienna could not tell which folder this project came from, so settings kept by folder stay where they are.');
   // `App` and `app` on macOS and Windows.
   const respelled = folderName(to) !== project.id && ((await samePlace(library.projectFolder(project.id), library.projectFolder(folderName(to)))) || (from !== null && (await samePlace(from, to))));
@@ -73,7 +77,7 @@ export async function planCarry(library: ClaudeLibrary, request: CarryRequest): 
   }
 
   const running = await library.running();
-  const inside = (folder: string | null, id: string) => running.filter((one) => folderName(one.cwd) === id || (folder !== null && isInside(one.cwd, folder)));
+  const inside = (folder: string | null, id: string) => running.filter((one) => anyCase(folderName(one.cwd)) === anyCase(id) || (folder !== null && isInside(one.cwd, folder)));
   if (request.mode === 'move') {
     const open = new Set([...inside(from, project.id), ...inside(to, folderName(to))].map((one) => one.name || one.cwd));
     if (open.size) stop(`Claude Code is open in this project: ${[...open].join(', ')}. Close ${open.size === 1 ? 'that session' : 'those sessions'} first, because Claude is still writing to these files.`);
@@ -114,7 +118,7 @@ export async function planCarry(library: ClaudeLibrary, request: CarryRequest): 
     }
     if (from && request.settings) {
       const config = await readConfig(library.at.configFile).catch(() => null);
-      const settings = Object.entries(config?.projects ?? {}).find(([key]) => path.normalize(key) === from)?.[1];
+      const settings = settingsOf(config, from)?.settings;
       if (!config) stop('~/.claude.json could not be read, so settings kept by folder can’t be carried. Untick them to go on.');
       else if (settings && (request.mode === 'move' || Object.keys(shareableSettings(settings)).length)) {
         lines.push({ what: `Folder settings ${verb}`, detail: request.mode === 'move' ? 'MCP servers, allowed tools and trust.' : 'MCP servers and allowed tools. Claude will ask whether you trust the new folder.' });
@@ -153,9 +157,11 @@ export async function carry(library: ClaudeLibrary, journal: Journal, request: C
     else if (request.mode === 'move') await moveAll(library, change, project, plan);
     else await copyAll(library, change, project, plan);
   });
+  const folder = request.mode === 'share' ? plan.memoryRoot : plan.to;
+  const projectId = projectIn(library, project, folder)?.id ?? folderName(folder);
   library.remember(plan.to);
   library.forget();
-  return { title, detail, activityId: id, projectId: folderName(request.mode === 'share' ? plan.memoryRoot : plan.to) };
+  return { title, detail, activityId: id, projectId };
 }
 
 async function moveAll(library: ClaudeLibrary, change: Change, project: Project, plan: CarryPlan): Promise<void> {
@@ -184,9 +190,9 @@ async function moveAll(library: ClaudeLibrary, change: Change, project: Project,
   if (plan.notesWithOldPath && plan.request.updatePaths && from) await updatePaths(change, newMemory, from, to);
   if (from && plan.request.settings) {
     const { configFile } = library.at;
-    const keys = Object.keys((await readConfig(configFile)).projects ?? {}).filter((key) => isInside(path.normalize(key), from));
+    const keys = Object.keys((await readConfig(configFile)).projects ?? {}).filter((key) => isInside(folderOf(key), from));
     for (const key of keys) {
-      const folder = keyLike(path.join(to, path.relative(from, path.normalize(key))), key);
+      const folder = keyLike(path.join(to, path.relative(from, folderOf(key))), key);
       const settings = (await readConfig(configFile)).projects?.[key];
       if (!settings) continue;
       await change.settings(configFile, folder, (current) => mergeSettings(settings, current));
@@ -313,9 +319,9 @@ async function copyAll(library: ClaudeLibrary, change: Change, project: Project,
   }
   if (request.settings && from) {
     const config = await readConfig(library.at.configFile);
-    const entry = Object.entries(config.projects ?? {}).find(([key]) => path.normalize(key) === from);
-    const settings = entry && shareableSettings(entry[1]);
-    if (settings && Object.keys(settings).length) await change.settings(library.at.configFile, keyLike(to, entry[0]), (current) => mergeSettings(settings, current));
+    const ours = settingsOf(config, from);
+    const settings = shareableSettings(ours?.settings ?? {});
+    if (Object.keys(settings).length) await change.settings(library.at.configFile, keyFor(config, to, ours?.key), (current) => mergeSettings(settings, current));
   }
 }
 
@@ -431,7 +437,7 @@ async function moveHistory(library: ClaudeLibrary, change: Change, from: string,
     if (!project?.[1]) return line;
     const folder = JSON.parse(project[1]) as string;
     if (!isInside(folder, from)) return line;
-    return line.replace(project[0], () => `"project":${JSON.stringify(path.join(to, path.relative(from, folder)))}`);
+    return line.replace(project[0], () => `"project":${JSON.stringify(keyLike(path.join(to, path.relative(from, folder)), folder))}`);
   }, { lock: true });
 }
 

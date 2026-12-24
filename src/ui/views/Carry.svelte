@@ -15,7 +15,7 @@
   import Choice from '../parts/Choice.svelte';
   import PathChange from '../parts/PathChange.svelte';
   import { store } from '../store.svelte.ts';
-  import { baseName, foundThere } from '../words.ts';
+  import { baseName, foundThere, openCommand } from '../words.ts';
 
   let { projectId }: { projectId: string } = $props();
   // The page is about the project as it was when it opened: after a move, the old one is gone.
@@ -85,7 +85,7 @@
     }
     working = false;
   }
-  const command = $derived(`cd ${/[^\w./~-]/.test(to ?? '') ? `"${to}"` : to} && claude`);
+  const command = $derived(openCommand(to ?? '', store.info?.platform === 'win32'));
 </script>
 
 {#if project}

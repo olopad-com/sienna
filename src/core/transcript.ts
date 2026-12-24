@@ -5,7 +5,7 @@
  * remembers where each one is so the reader can load a few at a time.
  */
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import { LOOK_AHEAD } from '../shared/api.ts';
 import type { Ask, Block, Message, Tool } from './types.ts';
 
 export interface TranscriptIndex {
@@ -21,6 +21,8 @@ export interface TranscriptIndex {
   times: number[];
   /** Records that hold something the person wrote, and those with a step that failed. */
   asks: number[];
+  /** How each of those begins. Looking it up in the whole text would copy all of that every time something was added. */
+  said: string[];
   failures: number[];
   customTitle: string;
   aiTitle: string;
@@ -86,7 +88,7 @@ const isStop = (record: RawRecord, blocks: RawBlock[]): boolean => {
 };
 
 export const emptyIndex = (): TranscriptIndex => ({
-  size: 0, mark: '', offsets: [], lengths: [], text: '', starts: [], times: [], asks: [], failures: [], customTitle: '', aiTitle: '', firstPrompt: '',
+  size: 0, mark: '', offsets: [], lengths: [], text: '', starts: [], times: [], asks: [], said: [], failures: [], customTitle: '', aiTitle: '', firstPrompt: '',
   started: 0, lastTime: 0, folders: [], touched: new Set(), names: new Map(), asked: new Map(),
 });
 
@@ -160,7 +162,10 @@ export async function readOn(file: string, index: TranscriptIndex): Promise<Tran
     const text = parts.join('\n');
     if (!text && !visible) return;
     if (record.type === 'user' && text && !index.firstPrompt && !record.isCompactSummary) index.firstPrompt = text.slice(0, 300);
-    if (record.type === 'user' && text && !record.isCompactSummary) index.asks.push(index.offsets.length);
+    if (record.type === 'user' && text && !record.isCompactSummary) {
+      index.asks.push(index.offsets.length);
+      index.said.push(text.slice(0, 240).replace(/\s+/g, ' ').trim().slice(0, 160));
+    }
     if (failed) index.failures.push(index.offsets.length);
     index.times.push(time);
     add(text, offset, line.length);
@@ -202,8 +207,7 @@ export function asksIn(index: TranscriptIndex): Ask[] {
     const next = index.asks[i + 1] ?? Infinity;
     let failed = 0;
     for (; (index.failures[failure] ?? Infinity) < next; failure++) if ((index.failures[failure] ?? 0) >= at) failed++;
-    const start = index.starts[at] ?? 0;
-    return { at, time: index.times[at] ?? 0, text: index.text.slice(start, start + 240).split(SEPARATOR)[0]?.replace(/\s+/g, ' ').trim().slice(0, 160) ?? '', failed };
+    return { at, time: index.times[at] ?? 0, text: index.said[i] ?? '', failed };
   });
 }
 
@@ -223,24 +227,28 @@ const LONGEST_RESULT = 20_000;
 const shorten = (text: string): string =>
   text.length > LONGEST_RESULT ? `${text.slice(0, LONGEST_RESULT)}\n… ${(text.length - LONGEST_RESULT).toLocaleString('en')} more characters` : text;
 
-/** How far past the end of a part the answers to its last steps are looked for. */
-const LOOK_AHEAD = 400;
-
-/** Loads records `from` to `to` and joins them into the messages a person would see. */
-export async function readMessages(file: string, index: TranscriptIndex, from: number, to: number): Promise<Message[]> {
+/** Loads records `from` to `to` and joins them into the messages a person would see. `torn`: one is not where it was, so the file is being written anew and this has to be read again. */
+export async function readMessages(file: string, index: TranscriptIndex, from: number, to: number, torn: () => void): Promise<Message[]> {
   const messages: Message[] = [];
   /** Steps without an answer so far, by id. */
   const waiting = new Map<string, Tool>();
   const furthest = Math.min(index.offsets.length, to + LOOK_AHEAD);
-  const handle = await fsp.open(file);
+  // Many small reads, which a promise each would make several times slower. An open conversation asks for them every two seconds.
+  const handle = fs.openSync(file, 'r');
+  let rested = Date.now();
   try {
     for (let i = from; i < to || (i < furthest && waiting.size > 0); i++) {
+      if (Date.now() - rested > 25) {
+        await new Promise((resolve) => setImmediate(resolve)); // Others may be waiting for an answer.
+        rested = Date.now();
+      }
       const buffer = Buffer.alloc(index.lengths[i] ?? 0);
-      await handle.read(buffer, 0, buffer.length, index.offsets[i] ?? 0);
+      fs.readSync(handle, buffer, 0, buffer.length, index.offsets[i] ?? 0);
       let record: RawRecord;
       try {
         record = JSON.parse(buffer.toString('utf8')) as RawRecord;
       } catch {
+        torn();
         continue;
       }
       const raw = blocksOf(record.message?.content);
@@ -258,7 +266,7 @@ export async function readMessages(file: string, index: TranscriptIndex, from: n
       }
     }
   } finally {
-    await handle.close();
+    fs.closeSync(handle);
   }
   return messages;
 }

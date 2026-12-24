@@ -1,11 +1,11 @@
 /** The surface the text lies on: CodeMirror, read only, with its colours, numbers and marks. */
 import { syntaxHighlighting } from '@codemirror/language';
-import { EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Extension, type Line, type SelectionRange, type StateEffectType } from '@codemirror/state';
+import { EditorSelection, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, type Extension, type Line, type SelectionRange, type StateEffectType, type Text as Doc } from '@codemirror/state';
 import { Decoration, EditorView, gutter, GutterMarker, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { codeColours } from '../languages.ts';
 import type { Mark } from '../terminal.ts';
 import { firstFrom } from './find.ts';
-import { Problems, readLine, type Level } from './levels.ts';
+import { Problems, readLine, type Level, type Seen } from './levels.ts';
 
 /* What is known about the text, beside the text itself. */
 
@@ -158,7 +158,7 @@ class Lines {
       const seen = this.#log ? readLine(head) : null;
       const level = seen && log.next(head, seen).level;
       if (level) this.levels.set(line.from, level);
-      const first = seen?.text && seen.text <= Math.min(FAR, wide / 2) ? seen.text : Math.min((/^\s*/.exec(head)?.[0].length ?? 0) + 2, 24);
+      const first = setIn(head, seen, wide);
       const wraps = lineWrapping && line.length > wide - 6;
       if (level || wraps) set.add(line.from, line.from, Decoration.line({ class: level ? `cm-${level}` : '', ...(wraps ? { attributes: { style: `text-indent: -${first * view.defaultCharacterWidth}px; padding-left: ${first * view.defaultCharacterWidth + 14}px` } } : {}) }));
       if (seen?.time && (!seen.word || seen.time <= seen.word[0])) set.add(line.from, line.from + seen.time, time);
@@ -168,12 +168,172 @@ class Lines {
     this.decorations = set.finish();
   }
 }
+/** How far the rest of a wrapped line is set in. */
+const setIn = (head: string, seen: Seen | null, wide: number): number => (seen?.text && seen.text <= Math.min(FAR, wide / 2) ? seen.text : Math.min((/^\s*/.exec(head)?.[0].length ?? 0) + 2, 24));
 const headOf = (state: EditorState, line: Line): string => (line.length > 1000 ? state.sliceDoc(line.from, line.from + 400) : line.text);
 const provide = { decorations: (plugin: Lines): DecorationSet => plugin.decorations };
 const plainLines = ViewPlugin.define((view) => new Lines(view, false), provide);
 const logLines = ViewPlugin.define((view) => new Lines(view, true), provide);
+const isLog = Facet.define<boolean, boolean>({ combine: (values) => values.includes(true) });
 /** Inside the colours a program chose itself, so that a level always looks the same. */
-export const linesOf = (log: boolean): Extension => Prec.high(log ? logLines : plainLines);
+export const linesOf = (log: boolean): Extension => [isLog.of(log), Prec.high(log ? logLines : plainLines)];
+
+/** The editor presses text that is higher than this together, to stay within what a browser can lay out. */
+export const PRESSED = 7_000_000;
+const [HEIGHT, VIEWPORT, GEOMETRY] = [2, 4, 16];
+/** The heights of the text from top to bottom: a tree, whose leaves are lines that were measured and stretches that were not. */
+interface Heights {
+  height: number;
+  left?: Heights;
+  right?: Heights;
+  lineAt(at: number, by: 0, oracle: unknown, top: number, offset: number): { top: number; bottom: number };
+}
+interface Unseen extends Heights {
+  heightMetrics(oracle: unknown, offset: number): { firstLine: number; lastLine: number; perLine: number; perChar: number };
+  /** The line at a height. */
+  blockAt(height: number, oracle: { doc: Doc; lineWrapping: boolean }, top: number, offset: number): unknown;
+}
+const unseenIn = (heights: Heights | undefined): Unseen | null => (!heights ? null : 'heightMetrics' in heights ? (heights as Unseen) : unseenIn(heights.left) ?? unseenIn(heights.right));
+type Edge = ReturnType<Heights['lineAt']>;
+/** It draws less when there is more than this beside the window. */
+const TOO_FAR = 2000;
+/** What the editor knows about the size of text. It keeps it to itself. */
+interface Sizes {
+  heightOracle: {
+    doc: Doc;
+    lineWrapping: boolean;
+    lineHeight: number;
+    charWidth: number;
+    /** Characters across all of its width. */
+    lineLength: number;
+    heightForGap(from: number, to: number): number;
+    /** Takes over what was measured. True when all heights have to be worked out anew. */
+    refresh(...measured: unknown[]): boolean;
+  };
+  heightMap: Heights;
+  mustMeasureContent: boolean | 'refresh';
+  /** Says what is different now. */
+  measure(): number;
+  updateScaler(): number;
+  updateViewportLines(): void;
+  getScrollOffset(): number;
+  /** The line that stays where it is while others turn out higher or lower. */
+  scrollAnchorAt(offset: number): { from: number; top: number };
+  state: EditorState;
+  visibleTop: number;
+  visibleBottom: number;
+  /** Whether what is drawn covers the window, and not too much beside it. */
+  viewportIsAppropriate(part: { from: number; to: number }, bias?: number): boolean;
+}
+const mended = new WeakSet<Unseen>();
+/** `unseen` is what all such stretches have in common. */
+const mendLookup = (unseen: Unseen): void => {
+  if (mended.has(unseen)) return;
+  mended.add(unseen);
+  const { blockAt } = unseen;
+  unseen.blockAt = function (height, oracle, top, offset) {
+    if (!oracle.lineWrapping) return blockAt.call(this, height, oracle, top, offset);
+    const { firstLine, lastLine, perLine, perChar } = this.heightMetrics(oracle, offset);
+    let [low, high] = [firstLine, lastLine];
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      const above = middle - firstLine;
+      if (top + perLine * above + perChar * (oracle.doc.line(middle).from - offset - above) <= height) low = middle;
+      else high = middle - 1;
+    }
+    return this.lineAt(Math.max(offset, oracle.doc.line(low).from), 0, oracle, top, offset);
+  };
+};
+/**
+ * The editor guesses how high the lines are that it has not drawn yet, then draws, measures and starts over until what it drew fills the screen.
+ * After seven rounds it gives up ("Viewport failed to stabilize"), with a blank, wrong numbers or another place than the one it was sent to.
+ * With a log that came to pass all the time, and there is no official way to help it:
+ * - It takes every line for half full. Here the guess is a row for each line, and as many more for each character as all of the text has.
+ * - It gives lines that it has not drawn a height by their number and their characters, but looks up what stands at a height by characters alone. Where
+ *   lines are longer or shorter than elsewhere, the two never meet.
+ * - It draws less when much lies beside the window, also when that is a single line, which it then draws again.
+ * - Once it has gone to a place, it holds on to a line at the place where it was before, and moves the text by whatever it learns about that one.
+ * - Text that is pressed together moves when lines turn out higher or lower, and when another part of it is drawn. It overlooks both.
+ *
+ * Gives back what makes it work out all heights anew the next time that it measures: it doesn't when the text becomes wider or narrower.
+ */
+export function mendMeasuring(view: EditorView): () => void {
+  const { viewState } = view as unknown as { viewState: Sizes };
+  const anchorAt = viewState.scrollAnchorAt.bind(viewState);
+  let held = { from: -1, offset: 0, top: 0 };
+  viewState.scrollAnchorAt = () => {
+    const offset = viewState.getScrollOffset();
+    const { from, top } = anchorAt(offset);
+    // It lets a pixel pass, and scrolling rounds. With a log that grows, that would add up: right is where the line was at first.
+    const was = held.top + offset - held.offset;
+    held = { from, offset, top: from === held.from && Math.abs(top - was) <= (offset === held.offset ? 1 : 0.5) ? was : top };
+    return held;
+  };
+
+  const fits = viewState.viewportIsAppropriate.bind(viewState);
+  viewState.viewportIsAppropriate = (part, bias = 0) => {
+    if (fits(part, bias)) return true;
+    const { heightMap, heightOracle, visibleTop, visibleBottom, state } = viewState;
+    const [first, last] = [part.from, part.to].map((at) => heightMap.lineAt(at, 0, heightOracle, 0, 0)) as [Edge, Edge];
+    return (part.from === 0 || first.top <= visibleTop - Math.max(10, Math.min(-bias, 250))) && (part.to === state.doc.length || last.bottom >= visibleBottom + Math.max(10, Math.min(bias, 250)))
+      && first.bottom > visibleTop - TOO_FAR && last.top < visibleBottom + TOO_FAR;
+  };
+
+  const measure = viewState.measure.bind(viewState);
+  let moved = false;
+  let unseen: Unseen | null = null;
+  viewState.measure = () => {
+    if (!unseen && (unseen = unseenIn(viewState.heightMap))) mendLookup(Object.getPrototypeOf(unseen) as Unseen);
+    const changed = measure();
+    if (viewState.heightMap.height <= PRESSED) return changed;
+    if (changed & HEIGHT && viewState.updateScaler()) viewState.updateViewportLines();
+    // One more round after another part was drawn: only then it looks whether its line is still where it was.
+    const again = moved;
+    moved = (changed & VIEWPORT) > 0;
+    return changed || (again ? GEOMETRY : 0);
+  };
+
+  const oracle = viewState.heightOracle;
+  const nothing = { length: 0, lines: 1, rows: 0 };
+  let known = nothing;
+  let anew = false;
+  const refresh = oracle.refresh.bind(oracle);
+  oracle.refresh = (...measured) => {
+    if (!refresh(...measured) && !anew) return false;
+    [known, anew] = [nothing, false];
+    return true;
+  };
+  /**
+   * Rows for every character of the text, beside the one that each line has. A few hundred places in it say enough. It stays the same until the text
+   * is quite another one, or all heights are worked out anew: guessed in two ways at once they would throw the text about.
+   */
+  const rows = (): number => {
+    const { doc } = oracle;
+    const like = (now: number, was: number, times: number): boolean => now <= was * times && was <= now * times;
+    if (like(doc.length, known.length, 2) && like(doc.length / doc.lines, known.length / known.lines, 1.25)) return known.rows;
+    const wide = Math.max(8, Math.floor(oracle.lineLength - SIDES / oracle.charWidth));
+    let more = 0;
+    // By characters, not by lines: a few lines can be most of the text.
+    for (let i = 0; i < 400; i++) {
+      const line = doc.lineAt(Math.floor((doc.length * (i + 0.5)) / 400));
+      if (line.length <= wide) continue;
+      const head = line.text.slice(0, 400);
+      more += Math.ceil((line.length - wide) / (wide - Math.min(wide / 2, setIn(head, view.state.facet(isLog) ? readLine(head) : null, wide)))) / line.length / 400;
+    }
+    known = { length: doc.length, lines: doc.lines, rows: more };
+    return known.rows;
+  };
+  const guess = oracle.heightForGap.bind(oracle);
+  oracle.heightForGap = (from, to) => {
+    if (!oracle.lineWrapping) return guess(from, to);
+    const breaks = oracle.doc.lineAt(to).number - oracle.doc.lineAt(from).number;
+    return oracle.lineHeight * (breaks + 1 + (to - from - breaks) * rows());
+  };
+  return () => {
+    anew = true;
+    viewState.mustMeasureContent = 'refresh';
+  };
+}
 
 class LineNumber extends GutterMarker {
   readonly #text: string;
@@ -231,6 +391,7 @@ const keys = keymap.of([
 /* Looks. All of it is in one style sheet that the shadow root adopts; the colours come in from outside. */
 
 const line = { padding: '0 16px 0 14px' };
+const SIDES = 30;
 const look = EditorView.theme({
   '&': { height: '100%', color: 'var(--reading)', fontSize: '14px', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: 'none' },

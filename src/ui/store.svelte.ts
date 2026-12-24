@@ -1,8 +1,8 @@
-import type { BackupScope, FileRef, Item, ItemKind, Library, Outcome, Place, Progress, Project, ScratchFile, SearchResult } from '../core/types.ts';
+import type { BackupScope, Conversation, FileRef, Item, ItemKind, Library, Outcome, Place, Progress, Project, ScratchFile, SearchResult } from '../core/types.ts';
 import type { AppInfo } from '../shared/api.ts';
 import { sortOf, type FileSort } from '../shared/sorts.ts';
 import { host, on, service } from './api.svelte.ts';
-import { labels, tidy } from './words.ts';
+import { labels, shorter, tidy } from './words.ts';
 
 export type Kind = 'all' | ItemKind;
 /** The three ways to look at files: folder by folder, as pictures, or all of them with the newest first. */
@@ -88,6 +88,8 @@ class Store {
   projectId = $state<string | null>(null);
   lists = $state.raw<Lists | null>(null);
   results = $state.raw<SearchResult | null>(null);
+  /** A conversation that a file has led to, when the lists of this moment may not have it. */
+  met = $state.raw<Conversation | null>(null);
   view = $state.raw<View>({ at: 'start' });
   /** In a window with room for one of them only: the list, and not the page. */
   listing = $state(false);
@@ -99,6 +101,8 @@ class Store {
   update = $state.raw<{ version: string } | null>(null);
   /** Goes up whenever what is on disk has changed. */
   round = $state(0);
+  /** Goes up with every look at the disk. What is open is then compared with its own file: not every change shows in the sums of its project. */
+  looks = $state(0);
   #asked = 0;
   #toast = 0;
   /** What was listed before a search began. */
@@ -123,6 +127,7 @@ class Store {
       if (value.done < value.total) return;
       // How much was said is known now, and what each command was for.
       this.round++;
+      this.looks++;
       void this.attempt(() => this.look());
     });
     // Any other Escape reaches the viewer by itself.
@@ -136,7 +141,7 @@ class Store {
     if (first) this.view = { at: 'project', projectId: first.id };
     await this.look();
     void host.update().then((found) => (this.update = found), () => undefined);
-    window.addEventListener('focus', () => void this.refresh());
+    window.addEventListener('focus', () => void this.refresh(true));
     setInterval(() => document.visibilityState === 'visible' && !this.progress && void this.refresh(), 20_000);
   }
 
@@ -148,14 +153,15 @@ class Store {
   }
 
   /** Reads the disk again. Says nothing when nothing changed. */
-  async refresh(): Promise<void> {
+  async refresh(back = false): Promise<void> {
     try {
-      const library = await service.scan();
+      const library = await service.scan(back);
       void this.#recovered();
       if (JSON.stringify({ ...library, projects: library.projects.map(steady) }) !== JSON.stringify(this.library && { ...this.library, projects: this.library.projects.map(steady) })) {
         this.library = library;
         this.round++;
       }
+      this.looks++;
       this.broken = '';
       await this.look();
     } catch (error) {
@@ -196,11 +202,8 @@ class Store {
     return tidy(folder, this.library?.homeDir ?? '');
   }
 
-  /** A path or command as short as it can be: inside the project, or from the home folder. */
   short(text: string, projectId: string | undefined): string {
-    const folder = projectId && this.project(projectId)?.folder;
-    const inside = folder ? text.replaceAll(`${folder}/`, '').replaceAll(`${folder}\\`, '') : text;
-    return this.library ? inside.replaceAll(`${this.library.homeDir}/`, '~/') : inside;
+    return shorter(text, (projectId && this.project(projectId)?.folder) || '', this.library?.homeDir ?? '');
   }
 
   /** `walking`: from one to the next with the arrow keys, which is no step for Back. */

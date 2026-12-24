@@ -113,5 +113,6 @@
   .folder { color: var(--folder); }
   .lost { color: var(--warn); }
   @media (max-height: 600px) { nav { overflow-y: auto; } nav > ul.projects { flex: none; overflow: visible; } }
-  @media (max-width: 1000px) { .row { gap: 8px; padding: 0 8px; } .parts { padding-left: 0; } .parts .row { gap: 7px; } }
+  @media (max-width: 1140px) { .parts { padding-left: 0; } .parts .row { gap: 7px; } }
+  @media (max-width: 1000px) { .row { gap: 8px; padding: 0 8px; } }
 </style>

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
-import { button, data, drag, files, focused, heading, nav, pads, row, search, show, there, tile, until, type Scenario } from './steps.ts';
+import { button, data, drag, files, focused, heading, nav, pads, row, search, show, there, tile, until, wayTo, withTalk, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -17,14 +17,38 @@ export const inTide = async (o: Opened): Promise<void> => {
 const line = (i: number): string => `2026-03-14 16:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${i % 100 === 50 ? 'ERROR' : 'INFO '} display: line ${i} drawn${i === 1234 ? ' needle' : ''}\n`;
 export const lines = (from: number, n: number): string => Array.from({ length: n }, (_, i) => line(from + i)).join('');
 export const footer = (o: Opened) => o.page.locator('main .reader footer');
-/** The first and the last line a person can see. */
-export const seen = (o: Opened): Promise<{ first: string; last: string }> => o.page.evaluate(() => {
-  const box = document.querySelector('main .text > div')?.shadowRoot?.querySelector('.cm-scroller');
-  if (!box) return { first: '', last: '' };
-  const { top, bottom } = box.getBoundingClientRect();
-  const all = [...box.querySelectorAll('.cm-line')].filter((one) => one.textContent && !one.textContent.startsWith('Waiting for') && one.getBoundingClientRect().bottom > top + 1 && one.getBoundingClientRect().top < bottom - 1);
-  return { first: all[0]?.textContent ?? '', last: all.at(-1)?.textContent ?? '' };
-});
+interface Seen {
+  first: string;
+  last: string;
+  /** How far below the edge the first one begins. */
+  at: number;
+}
+/** The first and the last line a person can see, once they are the same for so many frames. What is changed but not painted yet nobody sees. */
+export const seen = (o: Opened, frames = 1): Promise<Seen> => o.page.evaluate(async (frames) => {
+  let now: Seen | null = null;
+  for (let same = 0; same < frames; ) {
+    // Tells of a new element after the text is laid out and right before it is painted.
+    await new Promise<void>((resolve) => new ResizeObserver((_, one) => (one.disconnect(), resolve())).observe(document.body));
+    const box = document.querySelector('main .text > div')?.shadowRoot?.querySelector('.cm-scroller');
+    const { top, bottom } = box?.getBoundingClientRect() ?? { top: 0, bottom: 0 };
+    const all = [...box?.querySelectorAll('.cm-line') ?? []].filter((one) => one.textContent && !one.textContent.startsWith('Waiting for') && one.getBoundingClientRect().bottom > top + 1 && one.getBoundingClientRect().top < bottom - 1);
+    const next: Seen = { first: all[0]?.textContent ?? '', last: all.at(-1)?.textContent ?? '', at: (all[0]?.getBoundingClientRect().top ?? 0) - top };
+    same = now?.first === next.first && now.last === next.last && now.at === next.at ? same + 1 : 1;
+    now = next;
+  }
+  return now!;
+}, frames);
+/** Long enough to tell that nothing moves any more, however slow the computer is. */
+export const REST = 8;
+/** What was read is where it was, but for the pixel that the editor lets pass and the half that rounding costs. */
+export const stands = async (o: Opened, { first, at }: Seen, why: string): Promise<void> => {
+  const now = await o.page.evaluate((first) => {
+    const box = document.querySelector('main .text > div')!.shadowRoot!.querySelector('.cm-scroller')!;
+    const line = [...box.querySelectorAll('.cm-line')].find((one) => one.textContent === first);
+    return line ? line.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
+  }, first);
+  assert.ok(now !== null && Math.abs(now - at) < 1.51, `${why}: ${first} went from ${at} to ${now}`);
+};
 export const over = async (o: Opened): Promise<void> => {
   const box = (await o.page.locator('main .well .text').boundingBox())!;
   await o.page.mouse.move(box.x + 200, box.y + 100);
@@ -48,7 +72,7 @@ export const fileScenarios: Scenario[] = [
     await o.page.keyboard.press('ArrowDown');
     await o.page.keyboard.press('Enter');
     await place(o, 'frames').waitFor();
-    await files(o).getByLabel('The way here').getByRole('button', { name: 'tide-clock' }).click();
+    await wayTo(o, 'tide-clock');
     await place(o, 'tide-clock').waitFor();
     await files(o).getByRole('button', { name: 'Back', exact: true }).click();
     await place(o, 'frames').waitFor();
@@ -58,9 +82,14 @@ export const fileScenarios: Scenario[] = [
     await fsp.writeFile(path.join(await pads(o, 'tide-clock'), 'just-now.log'), lines(1, 5));
     const written = files(o).getByRole('row').filter({ hasText: 'just-now.log' });
     await written.getByText('Being written').waitFor();
-    await written.getByRole('button', { name: 'Follow' }).click();
+    // The whole row does it. A button says so where there is room for one.
+    const follow = written.getByRole('button', { name: 'Follow' });
+    const room = (await files(o).boundingBox())!.width > 860;
+    assert.equal(await follow.isVisible(), room);
+    await (room ? follow : row(o, 'just-now.log')).click();
     await heading(o, 'just-now.log').waitFor();
     await footer(o).getByText('Following').first().waitFor();
+    assert.ok(await footer(o).getByText('Scroll up to stop').evaluate((one) => one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight), 'how to stop it can be read');
   }],
   ['the gallery opens pictures over the whole window, and a drag never closes them', async (o) => {
     await inTide(o);
@@ -94,6 +123,33 @@ export const fileScenarios: Scenario[] = [
     await o.page.keyboard.press('Escape');
     await viewer.waitFor({ state: 'detached' });
   }],
+  ['pictures over the whole window keep clear of the window’s own buttons', async (o) => {
+    // The system draws them over everything, but only on a real screen. So the styles are told where they would be.
+    await o.page.evaluate(([left, width]) => {
+      for (const sheet of document.styleSheets) for (const rule of sheet.cssRules) {
+        if (rule instanceof CSSStyleRule && rule.cssText.includes('env(titlebar')) rule.style.cssText = rule.style.cssText.replace(/env\(titlebar-area-x[^)]*\)/g, left).replace(/env\(titlebar-area-width[^)]*\)/g, width);
+      }
+    }, ['90px', 'calc(100vw - 228px)'] as const);
+    const viewer = o.page.getByRole('dialog');
+    const right = (): Promise<number> => viewer.getByRole('button', { name: 'Close' }).evaluate((one) => innerWidth - one.getBoundingClientRect().right);
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' } };
+    await fsp.appendFile(await talkOf(o), `${JSON.stringify({ type: 'user', uuid: crypto.randomUUID(), timestamp: '2026-03-15T10:00:00Z', message: { role: 'user', content: [image] } })}\n`);
+    await nav(o, /^Conversations/).click();
+    await o.page.getByLabel('Results').getByRole('button', { name: /Fix the spring tide drift/ }).first().click();
+    await button(o, 'Open the picture').click();
+    assert.ok((await right()) >= 138);
+    // Behind it is the header, and pressing that moves the window.
+    assert.equal(await viewer.getByRole('button', { name: 'Close' }).evaluate((one) => getComputedStyle(one).getPropertyValue('app-region')), 'no-drag');
+    await o.page.keyboard.press('Escape');
+    await inTide(o);
+    await show(o, 'Gallery').click();
+    await tile(o, 'phone.svg').click();
+    const name = viewer.getByRole('heading', { name: 'phone.svg' });
+    await name.waitFor();
+    // The round buttons of macOS are always in the same place, and the app keeps that free by itself.
+    const left = (await o.app.evaluate(() => process.platform)) === 'darwin' ? 84 : 90;
+    assert.deepEqual([(await name.boundingBox())!.x >= left, (await right()) >= 138], [true, true]);
+  }],
   ['the latest files go by sort and by name', async (o) => {
     await nav(o, /^Files/).click();
     await nav(o, /^Logs/).click();
@@ -121,16 +177,17 @@ export const fileScenarios: Scenario[] = [
       await until('it has scrolled', async () => (await top()) === before + 1600);
       return before + 1600;
     };
-    const inSight = (): Promise<string> => list.evaluate((one) => {
+    /** The pictures that are in sight as a whole, from the top. */
+    const inSight = (): Promise<string[]> => list.evaluate((one) => {
       const { top, bottom } = one.getBoundingClientRect();
-      const found = [...one.querySelectorAll<HTMLElement>('[data-row$=".png"]')].find((row) => row.getBoundingClientRect().top > top + 40 && row.getBoundingClientRect().bottom < bottom);
-      return found?.dataset.row?.split('/').at(-1) ?? '';
+      const found = [...one.querySelectorAll<HTMLElement>('[data-row$=".png"]')].filter((row) => row.getBoundingClientRect().top > top && row.getBoundingClientRect().bottom < bottom);
+      return found.map((row) => row.dataset.row!.split(/[\\/]/).at(-1)!).sort();
     });
     const reading = async (): Promise<void> => {
       await o.page.keyboard.press('Enter');
       await until('the page has the keyboard', async () => (await o.page.evaluate(() => document.activeElement?.tagName)) === 'H1');
     };
-    const onto = (name: string) => until(`the keyboard is on ${name}`, () => o.page.evaluate((name) => (document.activeElement as HTMLElement).dataset.row?.endsWith(`/${name}`) ?? false, name));
+    const onto = (name: string) => until(`the keyboard is on ${name}`, () => o.page.evaluate((name) => (document.activeElement as HTMLElement).dataset.row?.split(/[\\/]/).at(-1) === name, name));
     await inTide(o);
     await row(o, 'many').click();
     await place(o, 'many').waitFor();
@@ -140,9 +197,10 @@ export const fileScenarios: Scenario[] = [
     await back();
     await stays('folders', at);
     // Opened, walked on, and read: one step back leads out of all that.
-    await row(o, 'n-045.png').click();
-    await heading(o, 'n-045.png').waitFor();
-    for (const name of ['n-046.png', 'n-047.png']) {
+    const [first, second, third, fourth] = (await inSight()) as [string, string, string, string];
+    await row(o, first).click();
+    await heading(o, first).waitFor();
+    for (const name of [second, third]) {
       await o.page.keyboard.press('ArrowDown');
       await heading(o, name).waitFor();
     }
@@ -150,15 +208,29 @@ export const fileScenarios: Scenario[] = [
     await back();
     await place(o, 'many').waitFor();
     await stays('folders after a file', at);
-    await onto('n-047.png');
+    await onto(third);
     await o.page.keyboard.press('ArrowDown');
-    await onto('n-048.png');
+    await onto(fourth);
+    // Walked on to where the list did not reach, the row that was read last comes into sight, and no more than that.
+    const numbered = (name: string): number => Number(/\d+/.exec(name)![0]);
+    const below = numbered((await inSight()).at(-1)!) + 2;
+    await row(o, fourth).press('Enter');
+    await heading(o, fourth).waitFor();
+    for (let i = numbered(fourth) + 1; i <= below; i++) {
+      await o.page.keyboard.press('ArrowDown');
+      await heading(o, `n-0${i}.png`).waitFor();
+    }
+    await reading();
+    await back();
+    await place(o, 'many').waitFor();
+    await onto(`n-0${below}.png`);
+    await until('it is the last in sight', async () => (await inSight()).at(-1) === `n-0${below}.png`);
     await o.page.keyboard.press('Backspace');
     await place(o, 'Fix the spring tide drift').waitFor();
     await show(o, 'Latest').click();
     await row(o, 'n-000.png').waitFor();
     at = await wheel();
-    const file = await inSight();
+    const [file] = (await inSight()) as [string];
     await row(o, file).click();
     await heading(o, file).waitFor();
     await reading();
@@ -173,7 +245,7 @@ export const fileScenarios: Scenario[] = [
     await back();
     await stays('gallery', at);
     // From the full window to its folder or its conversation, and back.
-    const name = await inSight();
+    const [name] = (await inSight()) as [string];
     const viewer = o.page.getByRole('dialog');
     await row(o, name).click();
     await viewer.getByRole('button', { name: 'Open in its folder' }).click();
@@ -246,7 +318,7 @@ export const fileScenarios: Scenario[] = [
     await row(o, 'unplaced.json').click();
     await button(o, /^Open its conversation/).click();
     await heading(o, 'Map the old moorings').waitFor();
-    await o.page.locator('main').getByRole('button', { name: 'Remove', exact: true }).click();
+    await withTalk(o, 'Remove');
     await button(o, 'Remove conversation').click();
     await o.page.getByRole('status').getByText('Conversation removed').waitFor();
     await place(o, 'harbour-map').waitFor();
@@ -333,11 +405,11 @@ export const fileScenarios: Scenario[] = [
     await over(o);
     await o.page.mouse.wheel(0, -900);
     await footer(o).getByText('Following stopped').waitFor();
-    await o.page.waitForTimeout(250);
-    const { first } = await seen(o);
+    const was = await seen(o, REST);
+    assert.ok(!was.last.includes('line 3040 '), 'it went up');
     await fsp.appendFile(log, lines(3041, 12));
     await button(o, /12 new lines/).waitFor();
-    assert.equal((await seen(o)).first, first, 'the text does not move while someone reads it');
+    await stands(o, was, 'the text does not move while someone reads it');
     await button(o, /12 new lines/).click();
     await until('back at the end', async () => (await seen(o)).last.includes('line 3052 '));
     await fsp.writeFile(log, lines(1, 20));
@@ -355,13 +427,13 @@ export const fileScenarios: Scenario[] = [
     await over(o);
     await o.page.mouse.wheel(0, -900);
     await footer(o).getByText('Following stopped').waitFor();
-    await o.page.waitForTimeout(250);
-    const { first } = await seen(o);
+    const was = await seen(o, REST);
+    assert.notEqual(was.last, 'line 340000', 'it went up');
     for (const added of ['20', '40', '60']) {
       await fsp.appendFile(log, 'pumping\n'.repeat(20));
       await button(o, `${added} new lines`).waitFor();
-      await o.page.waitForTimeout(60);
-      assert.equal((await seen(o)).first, first, 'the text does not move, however long it is');
+      await seen(o, REST);
+      await stands(o, was, 'the text does not move, however long it is');
     }
     await button(o, '60 new lines').click();
     for (const from of [1, 40_001]) {
@@ -387,7 +459,7 @@ export const fileScenarios: Scenario[] = [
   }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'pump.log'), Array.from({ length: 340_000 }, (_, i) => `line ${i + 1}\n`).join('')) }],
   ['a log can be read back, searched while typing, and starts anew under its reader', async (o) => {
     const log = path.join(await pads(o, 'tide-clock'), 'long.log');
-    const first = async (): Promise<number> => Number(/line (\d+)/.exec((await seen(o)).first)?.[1]);
+    const first = async (frames?: number): Promise<number> => Number(/line (\d+)/.exec((await seen(o, frames)).first)?.[1]);
     const scroller = (top: number): Promise<void> => o.page.evaluate((top) => void (document.querySelector('main .text > div')!.shadowRoot!.querySelector('.cm-scroller')!.scrollTop = top), top);
     await inTide(o);
     await row(o, 'long.log').click();
@@ -401,17 +473,15 @@ export const fileScenarios: Scenario[] = [
     await o.page.mouse.wheel(0, -200);
     // The part before is read on the way up. No line may be skipped.
     await scroller(2600);
-    await o.page.waitForTimeout(100);
-    const start = await first();
-    let before = start;
-    for (let i = 0; i < 40; i++) {
+    const start = await first(REST);
+    assert.ok(start > 59_672 && start < 59_800, `near the start of what is loaded: line ${start}`);
+    for (let [before, turns] = [start, 0]; before > start - 150; turns++) {
+      assert.ok(turns < 200, `it goes on up: from line ${start} to ${before}`);
       await o.page.mouse.wheel(0, -110);
-      await o.page.waitForTimeout(40);
-      const now = await first();
+      const now = await first(3);
       assert.ok(before - now <= 12 && now <= before, `from line ${before} to ${now}`);
       before = now;
     }
-    assert.ok(start - before > 150, `into the part before: from line ${start} to ${before}`);
     await o.page.getByTitle('Go to the end (End)').click();
     await until('its end again', async () => (await seen(o)).last.includes('line 100000 '));
     // It starts anew with fewer lines than the place that is read. This went wrong at one height in eleven.
@@ -431,6 +501,15 @@ export const fileScenarios: Scenario[] = [
       await o.page.getByTitle('Go to the end (End)').click();
       await until('what came after it', async () => (await seen(o)).last.includes('line 45 '));
     }
+    // Or with more than it had, while someone reads its start and the end isn't loaded.
+    await fsp.writeFile(log, lines(1, 100_000));
+    await row(o, 'compare.csv').click();
+    await row(o, 'long.log').click(); // Followed as it was written, it could be loaded whole.
+    await footer(o).getByText('The last 2.1 MB').waitFor();
+    await o.page.getByTitle('Go to the start (Home)').click();
+    await footer(o).getByText('The first 2.1 MB').waitFor();
+    await fsp.writeFile(log, lines(200_001, 110_000));
+    await until('what it says now', async () => (await seen(o)).first.includes('line 200001 '));
   }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'long.log'), lines(1, 100_000)) }],
   ['lines of JSON grow formatted, and new lines are counted from what was there', async (o) => {
     const pad = await pads(o, 'tide-clock');

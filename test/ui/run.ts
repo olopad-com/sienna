@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { Locator } from 'playwright-core';
 import { folderName } from '../../src/core/paths.ts';
@@ -13,17 +14,42 @@ import { fileScenarios } from './files.ts';
 import { moveScenarios } from './moves.ts';
 import { readerScenarios } from './reader.ts';
 import { open, type Opened } from './open.ts';
-import { button, data, files, heading, nav, pads, row, search, show, there, until, type Scenario } from './steps.ts';
+import { back, button, counted, data, files, heading, nav, pads, row, search, show, slow, there, until, type Scenario } from './steps.ts';
 
-const AT_ONCE = 4;
+const AT_ONCE = Math.max(4, Math.min(8, os.availableParallelism() / 2));
 const RUNNING = '33333333-2222-4333-8444-555555555555';
 const record = (role: 'user' | 'assistant', content: unknown): string => `${JSON.stringify({ type: role, uuid: crypto.randomUUID(), timestamp: '2026-03-14T10:00:00Z', message: { role, content } })}\n`;
 const asked = (id: string, command: string, more = {}): string => record('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command, description: `Step ${id}`, ...more } }]);
 const answered = (id: string, content: string): string => record('user', [{ type: 'tool_result', tool_use_id: id, content }]);
+const muchToBackUp = async (sample: Opened['sample']): Promise<void> => {
+  const pad = path.join(sample.temp, (await fsp.readdir(sample.temp))[0] ?? '', folderName(sample.code('postcards')), '11111111-2222-4333-8444-555555555555', 'scratchpad');
+  await fsp.mkdir(pad, { recursive: true });
+  const noise = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7919) % 251));
+  await Promise.all(Array.from({ length: 24 }, (_, i) => fsp.writeFile(path.join(pad, `noise-${i}.txt`), noise)));
+};
+const said = (text: string): string => record('assistant', [{ type: 'text', text }]);
+/** A conversation that is open in Claude Code now, and says so until its session file goes. */
+const running = (text: string) => async (sample: Opened['sample']): Promise<void> => {
+  const cwd = sample.code('harbour-map');
+  await fsp.writeFile(path.join(sample.configDir, 'projects', folderName(cwd), `${RUNNING}.jsonl`), text);
+  await fsp.mkdir(path.join(sample.configDir, 'sessions'), { recursive: true });
+  await fsp.writeFile(sessionOf({ sample }), JSON.stringify({ pid: process.pid, sessionId: RUNNING, cwd, name: 'moorings' }));
+};
+const sessionOf = ({ sample }: Pick<Opened, 'sample'>): string => path.join(sample.configDir, 'sessions', `${process.pid}.json`);
+const moorings = (n: number): string => record('user', 'Try all four') + Array.from({ length: n }, (_, i) => said(`Mooring ${i}`)).join('');
+/** Opens it, and gives its file. */
+const openRunning = async (o: Opened): Promise<string> => {
+  await nav(o, /^harbour-map/).click();
+  await o.page.getByLabel('Results').getByRole('button', { name: /Try all four/ }).click();
+  await o.page.locator('main .piece').first().waitFor();
+  return path.join(data(o, 'harbour-map'), `${RUNNING}.jsonl`);
+};
+const talk = (o: Opened) => o.page.locator('main article');
+const scrollTalk = (o: Opened, to: number): Promise<void> => talk(o).evaluate((page, to) => page.scrollTo(0, to), to);
 const scenarios: Scenario[] = [
   ['starts on the project that needs help and offers the renamed folder', async (o) => {
     await heading(o, 'tide-clock').waitFor();
-    await o.page.getByText('~/code/harbour-clock').waitFor();
+    await o.page.getByText(/~[\\/]code[\\/]harbour-clock/).waitFor();
     assert.equal(await o.page.getByLabel('Results').getByText('kiosk', { exact: true }).count(), 0, 'a folder inside a lost one is not a second problem');
   }],
   ['search finds, the arrow keys open, and Escape clears', async (o) => {
@@ -48,16 +74,15 @@ const scenarios: Scenario[] = [
     await o.page.getByText('harbour office 13:58').waitFor();
   }],
   ['steps side by side say they are working until each has its answer', async (o) => {
-    const file = path.join(data(o, 'harbour-map'), `${RUNNING}.jsonl`);
-    await nav(o, /^harbour-map/).click();
-    await o.page.getByLabel('Results').getByRole('button', { name: /Try all four/ }).click();
-    await o.page.locator('main .piece').first().waitFor();
+    const file = await openRunning(o);
     const group = o.page.locator('main .steps > details');
     const says = async (...ends: string[]): Promise<void> => until(`the steps say ${ends.join(', ')}`, async () => {
       const rows = await group.locator('details > summary').evaluateAll((all) => all.map((one) => one.querySelector('.got')?.textContent?.trim()));
       return rows.join() === ends.join();
     });
-    // Two of the steps are in the first part that is read, and two in the next.
+    // Two of the steps are in the first part that is read, and two in the next. The group moves when that comes, perhaps from under the mouse.
+    await group.scrollIntoViewIfNeeded();
+    await group.getByText('4 steps').waitFor();
     await group.locator('summary').first().click();
     await says('Working', 'Working', 'Working', 'Working');
     await fsp.appendFile(file, answered('c', '') + answered('a', 'title: Hello\ncontent: First words'));
@@ -69,14 +94,160 @@ const scenarios: Scenario[] = [
     await says('2 lines', '1 line', 'No output', 'No answer');
     await group.locator('summary', { hasText: 'Step d' }).click();
     await group.getByText('No answer was recorded.').waitFor();
+  }, { prepare: running(moorings(77) + asked('a', 'cat <<EOF\ndescription: Hello\nEOF', { dangerouslyDisableSandbox: true, timeout: 300_000 }) + asked('b', 'npm test') + asked('c', 'mkdir x') + asked('d', 'npm run build')) }],
+  ['what Claude says shows soon, also where every answer of the disk takes its time', async (o) => {
+    const file = await openRunning(o);
+    await slow(o, 250);
+    for (const words of ['The first buoy', 'The second buoy', 'The third buoy']) {
+      await fsp.appendFile(file, said(words));
+      await talk(o).getByText(words).waitFor();
+    }
+  }, { prepare: running(moorings(20)) }],
+  ['a conversation that was left is not looked at any more', async (o) => {
+    await openRunning(o);
+    await slow(o, 700, 'transcript');
+    const asked = await counted(o);
+    await until('it is being looked at', async () => (await asked('transcript')) > 0);
+    await nav(o, /^Files/).click();
+    await until('another page', async () => (await asked('folder')) > 0);
+    const before = await asked('transcript');
+    await until('the other page has looked four times', async () => (await asked('folder')) > 3);
+    assert.equal(await asked('transcript'), before);
+  }, { prepare: running(moorings(20)) }],
+  ['an answer that comes while the next part is being read is not taken for missing', async (o) => {
+    const file = await openRunning(o);
+    await slow(o, 400, 'transcript');
+    await fsp.appendFile(file, answered('a', 'found') + record('user', 'And now the rest.'));
+    await scrollTalk(o, 1e6);
+    await talk(o).getByText('And now the rest.').waitFor();
+    await until('the step has its answer', async () => (await talk(o).locator('.got').first().textContent())?.trim() === '1 line');
+  }, { prepare: running(moorings(78) + asked('a', 'npm test') + moorings(8).split('\n').slice(1).join('\n')) }],
+  ['the last words are not lost while something else is being read', async (o) => {
+    const file = await openRunning(o);
+    await fsp.rm(sessionOf(o));
+    await back(o);
+    await o.page.locator('main').getByText('Open in Claude Code now').waitFor({ state: 'detached' });
+    await button(o, 'Go to the end').click();
+    await talk(o).getByText('Mooring 239', { exact: true }).waitFor();
+    await slow(o, 1500, 'transcript');
+    await fsp.appendFile(file, said('These are the last words.'));
+    await scrollTalk(o, 0); // Reads what came before.
+    await back(o);
+    await talk(o).getByText('These are the last words.').waitFor();
+  }, { prepare: running(moorings(240)) }],
+  ['a conversation that is written anew is shown anew, also with as many messages as before', async (o) => {
+    const file = await openRunning(o);
+    await talk(o).getByText('Mooring 19', { exact: true }).waitFor();
+    await fsp.writeFile(file, moorings(19) + said('Something else instead'));
+    await talk(o).getByText('Something else instead').waitFor();
+    assert.equal(await talk(o).getByText('Mooring 19', { exact: true }).count(), 0);
+  }, { prepare: running(moorings(20)) }],
+  ['a conversation that is written anew, and then as long as it was at the last look, is not taken for that', async (o) => {
+    const file = await openRunning(o);
+    await fsp.rm(sessionOf(o));
+    await back(o);
+    await o.page.locator('main').getByText('Open in Claude Code now').waitFor({ state: 'detached' });
+    await slow(o, 1000, 'transcript');
+    const times = await counted(o);
+    await fsp.appendFile(file, said('One more')); // 22 of them.
+    await back(o);
+    await until('it is asked how long it is', async () => (await times('transcript')) > 0);
+    await fsp.writeFile(file, moorings(18).replaceAll('Mooring', 'Buoy') + asked('a', 'npm test'));
+    const answer = async (): Promise<string | undefined> => (await talk(o).locator('.got').allTextContents())[0]?.trim();
+    await until('the step is there', async () => (await answer()) === 'No answer');
+    await fsp.appendFile(file, answered('a', 'done') + said('Now it is as long.'));
+    await back(o);
+    await until('the step has its answer', async () => (await answer()) === '1 line');
+  }, { prepare: running(moorings(20)) }],
+  ['parts of a conversation that is written anew between them are not put together', async (o) => {
+    const file = await openRunning(o);
+    await fsp.rm(sessionOf(o));
+    await back(o);
+    await o.page.locator('main').getByText('Open in Claude Code now').waitFor({ state: 'detached' });
+    const buoys = moorings(150).replaceAll('Mooring', 'Buoy').split('\n');
+    // Shorter while the second part is read, and longer than before when it is looked at again.
+    await slow(o, 1000, 'transcript');
+    const asked = await counted(o);
+    await fsp.writeFile(file, `${buoys.slice(0, 70).join('\n')}\n`);
+    await scrollTalk(o, 1e6);
+    await until('the second part is being read', async () => (await asked('transcript')) > 0);
+    await fsp.appendFile(file, buoys.slice(70).join('\n'));
+    await back(o);
+    const all = Array.from({ length: 150 }, (_, i) => `Buoy ${i}`).join();
+    await until('each of the new ones once, and none of the old', async () => {
+      await scrollTalk(o, 1e6);
+      return (await talk(o).locator('.piece').allTextContents()).map((one) => one.trim()).filter((one) => /^(Buoy|Mooring)/.test(one)).join() === all;
+    });
+  }, { prepare: running(moorings(120)) }],
+  ['a conversation that can’t be read at first is shown when it can', async (o) => {
+    const file = path.join(data(o, 'harbour-map'), `${RUNNING}.jsonl`);
+    await nav(o, /^harbour-map/).click();
+    const row = o.page.getByLabel('Results').getByRole('button', { name: /Try all four/ });
+    await row.waitFor();
+    await fsp.rename(file, `${file}.away`);
+    await row.click();
+    await o.page.locator('main').getByText('That conversation is no longer there.').waitFor();
+    await fsp.rename(`${file}.away`, file);
+    await back(o);
+    await talk(o).getByText('Mooring 19', { exact: true }).waitFor();
+  }, { prepare: running(moorings(20)) }],
+  ['a conversation that is gone for a moment comes back, with what was added to it', async (o) => {
+    const file = await openRunning(o);
+    await fsp.rename(file, `${file}.away`);
+    await back(o);
+    await o.page.locator('main').getByText('That conversation is no longer there.').waitFor();
+    await fsp.appendFile(`${file}.away`, said('And here it is again.'));
+    await fsp.rename(`${file}.away`, file);
+    await back(o);
+    await talk(o).getByText('And here it is again.').waitFor();
+  }, { prepare: running(moorings(20)) }],
+  ['a step has its answer, also when the person has spoken in the middle of it', async (o) => {
+    const file = await openRunning(o);
+    await scrollTalk(o, 1e6);
+    await talk(o).getByText('/status', { exact: true }).waitFor();
+    await fsp.appendFile(file, answered('a', 'done'));
+    await until('the step has its answer', async () => (await talk(o).locator('.got').first().textContent())?.trim() === '1 line');
+    // The last of the first part, and the first of the next.
+  }, { prepare: running(moorings(78) + asked('a', 'npm test') + record('user', '/status')) }],
+  ['a file can be opened as soon as Claude has written it', async (o) => {
+    const file = await openRunning(o);
+    const pad = path.join(o.sample.temp, (await fsp.readdir(o.sample.temp))[0] ?? '', folderName(o.sample.code('harbour-map')), RUNNING, 'scratchpad');
+    await fsp.mkdir(pad, { recursive: true });
+    const plan = path.join(pad, 'plan.md');
+    await fsp.writeFile(plan, '# The plan\n');
+    await fsp.appendFile(file, record('assistant', [{ type: 'tool_use', id: 'w', name: 'Write', input: { file_path: plan, content: '# The plan\n' } }]) + answered('w', 'Saved'));
+    await talk(o).locator('.steps').getByRole('button', { name: 'plan.md' }).click();
+    await heading(o, 'plan.md').waitFor();
+  }, { prepare: running(moorings(20)) }],
+  ['a note that is edited shows it, also when nothing else tells', async (o) => {
+    await nav(o, /postcards/).click();
+    await o.page.getByLabel('Results').getByRole('button', { name: /prints at home/ }).click();
+    await o.page.locator('main .prose').getByText('a white border of 4 mm').waitFor();
+    // As long as before, and in a folder that counts for no project.
+    const note = path.join(o.root, 'shared', 'postcards.md');
+    await fsp.writeFile(note, (await fsp.readFile(note, 'utf8')).replaceAll('4 mm', '6 mm'));
+    await back(o);
+    await o.page.locator('main .prose').getByText('a white border of 6 mm').waitFor();
   }, { prepare: async (sample) => {
-    const cwd = sample.code('harbour-map');
-    const before = Array.from({ length: 77 }, (_, i) => record('assistant', [{ type: 'text', text: `Mooring ${i}` }])).join('');
-    await fsp.writeFile(path.join(sample.configDir, 'projects', folderName(cwd), `${RUNNING}.jsonl`), record('user', 'Try all four') + before
-      + asked('a', 'cat <<EOF\ndescription: Hello\nEOF', { dangerouslyDisableSandbox: true, timeout: 300_000 }) + asked('b', 'npm test') + asked('c', 'mkdir x') + asked('d', 'npm run build'));
-    await fsp.mkdir(path.join(sample.configDir, 'sessions'), { recursive: true });
-    await fsp.writeFile(path.join(sample.configDir, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: RUNNING, cwd, name: 'moorings' }));
+    const memory = path.join(sample.configDir, 'projects', folderName(sample.code('postcards')), 'memory');
+    const shared = path.join(path.dirname(sample.root), 'shared');
+    await fsp.rename(memory, shared);
+    await fsp.symlink(shared, memory, process.platform === 'win32' ? 'junction' : 'dir');
   } }],
+  ['a file is shown, however long the disk takes to answer', async (o) => {
+    await nav(o, /^Files/).click();
+    for (const name of ['tide-clock', 'Fix the spring tide drift']) await row(o, name).click();
+    await row(o, 'notes-for-marta.md').waitFor();
+    await slow(o, 2600, 'file');
+    await row(o, 'notes-for-marta.md').click();
+    await o.page.locator('main .prose').getByText('The clock now follows').waitFor();
+  }],
+  ['a folder that is renamed while the person is away is offered when they come back', async (o) => {
+    await o.page.locator('main').getByText(/harbour-clock/).first().waitFor();
+    await fsp.rename(o.sample.code('harbour-clock'), o.sample.code('harbour-watch'));
+    await back(o);
+    await o.page.locator('main').getByText(/harbour-watch/).first().waitFor();
+  }],
   ['reconnects a renamed project, and undoes it', async (o) => {
     await button(o, 'Reconnect').click();
     await button(o, 'Move to harbour-clock').click();
@@ -267,6 +438,7 @@ const scenarios: Scenario[] = [
     await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.75));
     await reach('back up', button(o, 'Back up everything'));
     await button(o, 'Reconnect').click();
+    await button(o, /^Move to/).and(o.page.locator(':enabled')).waitFor(); // What will happen is known, and has its room above it.
     await reach('move', button(o, /^Move to/));
     await reach('the last project', nav(o, /field-notes/));
     // There is room for one of them: the list, or the page.
@@ -331,12 +503,24 @@ const scenarios: Scenario[] = [
     // On macOS an app stays when its window is closed. Quitting has to wait for the backup just the same.
     if (mac) await Promise.all([o.app.waitForEvent('close'), o.app.evaluate(({ app }) => app.quit()).catch(() => undefined)]);
     assert.deepEqual([await there(file), await there(`${file}.part`)], [true, false]);
-  }, { prepare: async (sample) => {
-    const pad = path.join(sample.temp, (await fsp.readdir(sample.temp))[0] ?? '', folderName(sample.code('postcards')), '11111111-2222-4333-8444-555555555555', 'scratchpad');
-    await fsp.mkdir(pad, { recursive: true });
-    const noise = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7919) % 251));
-    await Promise.all(Array.from({ length: 24 }, (_, i) => fsp.writeFile(path.join(pad, `noise-${i}.txt`), noise)));
-  } }],
+  }, { prepare: muchToBackUp }],
+  ['opened again while it waits to quit, it stays', async (o) => {
+    await button(o, 'Back up everything').click();
+    await o.answer(path.join(o.root, 'big.sienna'));
+    await button(o, 'Save backup').click();
+    await o.page.getByRole('progressbar').waitFor();
+    // `activate` is a click in the Dock of macOS. Elsewhere nobody sends it, but it does the same.
+    const [page] = await Promise.all([o.app.waitForEvent('window'), o.app.evaluate(async ({ app, Menu }) => {
+      const closed = new Promise<void>((done) => app.once('window-all-closed', done));
+      app.quit();
+      await closed;
+      app.emit('activate');
+      app.on('before-quit', () => Menu.setApplicationMenu(null));
+    })]);
+    await page.evaluate(() => window.sienna.call('service', 'forget', ['nothing'])); // It is answered after the backup.
+    assert.ok(await o.app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null), 'nobody asked it to quit since');
+    assert.ok(await o.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.some(({ submenu }) => submenu?.items.some(({ role }) => String(role) === 'close'))), 'Cmd+W, or Ctrl+W, closes the window');
+  }, { prepare: muchToBackUp }],
   ['notices what Claude writes while it is open', async (o) => {
     await fsp.writeFile(path.join(data(o, 'postcards'), 'memory', 'stamps.md'), '---\nname: stamps\ndescription: Buy them in the village\n---\n\nThe kiosk by the pier.\n');
     await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -349,6 +533,10 @@ const wanted = process.argv[2]?.toLowerCase() ?? '';
 const queue = [...scenarios, ...moveScenarios, ...readerScenarios, ...fileScenarios].filter(([name]) => name.toLowerCase().includes(wanted));
 const started = Date.now();
 let failed = 0;
+if (!queue.length) {
+  failed++;
+  console.log(`FAILED No scenario has “${wanted}” in its name`);
+}
 const worker = async (): Promise<void> => {
   for (let next = queue.shift(); next; next = queue.shift()) {
     const [name, run, options] = next;
@@ -361,7 +549,7 @@ const worker = async (): Promise<void> => {
     } catch (error) {
       failed++;
       console.log(`FAILED ${name}\n       ${String((error as Error).message).split('\n').slice(0, 14).join('\n       ')}`);
-      await opened?.page.screenshot({ path: path.join('.impeccable', 'review', `failed-${name.slice(0, 24).replaceAll(' ', '-')}.png`) }).catch(() => undefined);
+      await opened?.page.screenshot({ path: path.join('.impeccable', 'review', `failed-${name.replace(/\W+/g, '-').slice(0, 60)}.png`) }).catch(() => undefined);
     }
     await opened?.close().catch(() => undefined);
   }

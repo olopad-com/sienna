@@ -38,6 +38,12 @@ export function folderName(workingFolder: string): string {
   return name.length <= LONGEST_NAME ? name : `${name.slice(0, LONGEST_NAME)}-${pathHash(folder)}`;
 }
 
+/** VS Code says `c:\code` where a terminal says `C:\code`. It is one folder, and Sienna writes it in one way. */
+export const oneDrive = (folder: string): string => folder.replace(/^[a-z]:(?=[\\/])/, (drive) => drive.toUpperCase());
+
+/** To compare paths and stored names: macOS and Windows don't tell `App` from `app`. */
+export const anyCase = (name: string): string => (process.platform === 'linux' ? name : name.toLowerCase());
+
 /** Recent versions file a scratchpad under `s/<12 digits>`, derived from the session id. */
 export function shortScratchpadName(sessionId: string): string {
   const digest = createHash('sha256').update(sessionId).digest();
@@ -131,13 +137,19 @@ export function memoryRoot(workingFolder: string): string {
 
 /** Replaces a folder path in text, leaving longer names that merely start with it alone. */
 export function replaceFolder(text: string, from: string, to: string): { text: string; count: number } {
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escape = (part: string): string => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const drive = /^([A-Za-z]):\\/.exec(from)?.[1];
+  // Claude also writes `C:\code\app` as `C:/code/app`, as `/c/code/app` in Git's shell and with double strokes in JSON.
+  const folder = drive ? `(?:${drive}:|/${drive}(?=/))${from.slice(2).split('\\').map(escape).join('(?:\\\\{1,2}|/)')}` : escape(from);
   // `/code/app` must not match inside `/code/app-api`, `/code/app.bak` or `/old/code/app`.
-  const pattern = new RegExp(`(?<![\\w.-])${escaped}(?![\\w-]|\\.\\w)`, 'g');
+  const pattern = new RegExp(`(?<![\\w.-])${folder}(?![\\w-]|\\.\\w)`, drive ? 'gi' : 'g');
   let count = 0;
-  const replaced = text.replace(pattern, () => {
+  const replaced = text.replace(pattern, (found) => {
     count++;
-    return to;
+    if (!drive) return to;
+    if (found.startsWith('/')) return to.replace(/^([A-Za-z]):/, (_, letter: string) => `/${letter.toLowerCase()}`).replaceAll('\\', '/');
+    const stroke = /[\\/]+/.exec(found)?.[0] ?? '\\';
+    return to.replaceAll('\\', () => stroke);
   });
   return { text: replaced, count };
 }

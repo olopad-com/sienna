@@ -46,6 +46,16 @@ export function byPeriod<T>(list: T[], timeOf: (one: T) => number): { name: stri
 export const tidy = (folder: string, home: string): string =>
   home && (folder === home || folder.startsWith(`${home}/`) || folder.startsWith(`${home}\\`)) ? `~${folder.slice(home.length)}` : folder;
 
+/** A path or command as short as it can be: inside the project, or from the home folder. */
+export function shorter(text: string, folder: string, home: string): string {
+  const inside = folder ? text.replaceAll(`${folder}/`, '').replaceAll(`${folder}\\`, '') : text;
+  return home ? inside.replaceAll(`${home}/`, '~/').replaceAll(`${home}\\`, '~\\') : inside;
+}
+
+/** Opens Claude in a folder. The PowerShell that comes with Windows knows no `&&`. */
+export const openCommand = (folder: string, windows: boolean): string =>
+  `cd ${/[^\w./~-]/.test(folder) ? `'${folder.replaceAll("'", windows ? "''" : "'\\''")}'` : folder}${windows ? ';' : ' &&'} claude`;
+
 export const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /** Projects whose folders have the same name get the one above it too. */

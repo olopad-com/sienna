@@ -125,7 +125,9 @@
   .menu button:focus-visible { outline-offset: -2px; }
 
   .compact { display: grid; gap: 4px; padding: 8px 8px 12px 14px; }
-  .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .top { display: flex; align-items: center; gap: 4px 8px; min-width: 0; }
+  /* Without room for both, the name goes below the switch, where every other folder has it. */
+  .top:has(h2) { flex-wrap: wrap-reverse; }
   .up { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 32px; margin-left: -6px; padding: 0 6px; border-radius: 8px; color: var(--soft); font-size: 14px; }
   .up:hover, h2 button:hover { background: rgb(255 255 255 / 0.08); color: var(--ink); }
   .compact .switch { margin: 0 0 0 auto; }

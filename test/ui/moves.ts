@@ -6,13 +6,15 @@ import { folderName } from '../../src/core/paths.ts';
 import type { Opened } from './open.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import { PDF } from './files.ts';
-import { button, files, focused, heading, nav, pads, row, search, show, tile, until, type Scenario } from './steps.ts';
+import { button, files, focused, heading, headsWhile, nav, pads, row, search, show, slow, tile, until, wayTo, type Scenario } from './steps.ts';
 
 const results = (o: Opened) => o.page.getByLabel('Results');
 const talk = (o: Opened, name: string) => results(o).getByRole('button', { name: new RegExp(name) }).first();
 const DRIFT = 'Fix the spring tide drift';
 const YEAR = 'Import a year of tide tables';
 const LONG = '44444444-2222-4333-8444-555555555555';
+/** Names of every length around the one that just has room beside the buttons. */
+const DRAWN = ['draw-tides.py', 'draw-the-tides.py', 'draw-all-the-tides.py', 'draw-all-of-the-tides.py', 'draw-all-of-the-tides-now.py', 'draw-all-of-the-tides-of-march.py'];
 
 export const moveScenarios: Scenario[] = [
   ['Back leads to the page that was read, with its own list beside it', async (o) => {
@@ -171,17 +173,18 @@ export const moveScenarios: Scenario[] = [
     const page = o.page.locator('main .prose');
     await page.getByText('The shop (can’t be shown)').waitFor();
     assert.equal(await page.locator('td').nth(1).evaluate((one) => getComputedStyle(one).textAlign), 'right');
-    const head = o.page.locator('main header');
-    await page.getByRole('link', { name: 'the last round' }).click();
-    await heading(o, 'last round.md').waitFor();
-    const high = await head.evaluate((one) => one.clientHeight);
-    await row(o, 'a-script-with-a-name-that-is-long-enough-to-wrap.py').click();
-    await heading(o, /^a-script/).waitFor();
-    await o.page.locator('main .text .cm-content').waitFor({ state: 'attached' });
-    assert.equal(await head.evaluate((one) => one.clientHeight), high, 'what a file still learns about itself moves nothing');
+    const heads = await headsWhile(o, async () => {
+      await page.getByRole('link', { name: 'the last round' }).click();
+      await heading(o, 'last round.md').waitFor();
+      await row(o, 'a-script-with-a-name-that-is-long-enough-to-wrap.py').click();
+      await heading(o, /^a-script/).waitFor();
+      await o.page.locator('main header').getByText('1,200 lines').waitFor({ state: 'attached' });
+      await o.page.locator('main .text .cm-content').waitFor({ state: 'attached' });
+    });
+    for (const name of ['last round.md', 'a-script-with-a-name-that-is-long-enough-to-wrap.py']) assert.equal(heads[name]?.length, 1, `what a file still learns about itself moves nothing: ${name}, ${heads[name]?.join(' then ')}`);
     // Deep down, the folder one is in keeps its name.
     await nav(o, /^Files/).click(); // Where it was.
-    await files(o).getByLabel('The way here').getByRole('button', { name: 'Map the old moorings' }).click();
+    await wayTo(o, 'Map the old moorings');
     for (const name of ['one-of-many', 'two-of-many', 'three-of-many', 'four-of-many', 'five-of-many', 'six-of-many', 'last']) await row(o, name).click();
     const name = files(o).getByRole('heading', { level: 1, name: 'last' });
     await name.waitFor();
@@ -196,6 +199,63 @@ export const moveScenarios: Scenario[] = [
     await fsp.writeFile(path.join(pad, 'report', 'notes', 'a-script-with-a-name-that-is-long-enough-to-wrap.py'), 'print(1)\n'.repeat(1200));
     await fsp.mkdir(path.join(pad, 'one-of-many', 'two-of-many', 'three-of-many', 'four-of-many', 'five-of-many', 'six-of-many', 'last'), { recursive: true });
     await fsp.writeFile(path.join(pad, 'one-of-many', 'two-of-many', 'three-of-many', 'four-of-many', 'five-of-many', 'six-of-many', 'last', 'x.txt'), 'x\n');
+  } }],
+  ['the head of a page has its height from the start, whatever is still to come', async (o) => {
+    const still = async (names: string[], go: () => Promise<void>): Promise<void> => {
+      const heads = await headsWhile(o, go);
+      assert.deepEqual(names.filter((name) => heads[name]?.length !== 1).map((name) => `${name}: ${heads[name]?.join(' then ')}`), []);
+      assert.equal(heads['Conversation'], undefined, 'a page knows its name from the start');
+    };
+    await slow(o, 150, 'transcript');
+    // Chosen while something is searched for, a project has no list yet that names the conversation of a file.
+    await slow(o, 250, 'browse');
+    await nav(o, /^postcards/).click();
+    await search(o).fill('draw');
+    await nav(o, /^harbour-map/).click();
+    await o.page.getByText(`${DRAWN.length} results`).waitFor();
+    await still(DRAWN, async () => {
+      for (const name of DRAWN) {
+        await results(o).locator(`[data-row$="${name}"]`).click();
+        await heading(o, name).waitFor();
+        await button(o, /its conversation/i).waitFor();
+      }
+    });
+    // Nor has the page of that conversation.
+    await still(['Map the old moorings'], async () => {
+      await button(o, /its conversation/i).click();
+      await o.page.locator('main .piece').first().waitFor();
+    });
+    // How often someone wrote is known before what they wrote, and that there are files before which.
+    await slow(o, 500, 'asks');
+    await button(o, 'Clear the search').click();
+    await nav(o, /^All projects/).click();
+    await nav(o, /^Conversations/).click();
+    await talk(o, DRIFT).locator('.strip').waitFor();
+    await still([DRIFT, `${DRIFT}, its text`, 'Count the boats', 'Count the boats, its text'], async () => {
+      await talk(o, DRIFT).click();
+      await o.page.locator('main').getByLabel('Files of this conversation').waitFor();
+      await talk(o, 'Count the boats').click();
+      await button(o, 'Your messages').waitFor();
+    });
+    // A log that is no longer written says when that was. There is one more line for it in windows a little wider than this.
+    await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(0.92));
+    const pump = path.join(await pads(o, 'harbour-map'), 'pump.log');
+    await fsp.appendFile(pump, 'pumping\n');
+    await nav(o, /^Files/).click();
+    for (const name of ['harbour-map', 'Map the old moorings', 'pump.log']) await row(o, name).click();
+    const written = o.page.locator('main header').getByText('Being written');
+    await written.waitFor();
+    await still(['pump.log'], async () => {
+      const before = Date.now() / 1000 - 600;
+      await fsp.utimes(pump, before, before);
+      await written.waitFor({ state: 'detached' });
+    });
+  }, { width: 1024, height: 720, prepare: async (sample) => {
+    const pad = await pads({ sample }, 'harbour-map');
+    for (const name of DRAWN) await fsp.writeFile(path.join(pad, name), 'print(1)\n');
+    await fsp.writeFile(path.join(pad, 'pump.log'), 'pumping\n'.repeat(3000));
+    const say = (type: 'user' | 'assistant', text: string): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: '2026-03-14T10:00:00Z', message: { role: type, content: [{ type: 'text', text }] } })}\n`;
+    await fsp.writeFile(path.join(sample.configDir, 'projects', folderName(sample.code('harbour-map')), `${LONG}.jsonl`), ['Count the boats', 'And the buoys', 'No, only the boats'].map((one) => say('user', one) + say('assistant', 'Counted.')).join(''));
   } }],
   ['a folder of packages is saved without a login in it', async (o) => {
     await search(o).fill('node_modules');
@@ -341,8 +401,36 @@ export const moveScenarios: Scenario[] = [
       await fsp.utimes(path.join(folder, `${name}.png`), now - i, now - i);
     }
   } }],
+  ['beside a page the names in the menu and over the files are whole', async (o) => {
+    const cut = (): Promise<string[]> => o.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('nav .parts .one-line, header.compact .one-line')].filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent));
+    await nav(o, /^All projects/).click();
+    for (const [kind, part] of [[/^Memory notes/, /^About the project/], [/^Files/, /^Documents/]] as const) {
+      await nav(o, kind).click();
+      await nav(o, part).waitFor();
+      assert.deepEqual(await cut(), [], String(kind));
+    }
+    await show(o, 'Latest').click();
+    await files(o).locator('button[data-row]').first().click();
+    await files(o).getByRole('heading', { name: 'All projects', level: 2 }).waitFor();
+    assert.deepEqual(await cut(), [], 'over the files');
+    // Its head says what it has room for, and Tab finds nothing there that can't be seen.
+    const long = o.page.locator('main header').getByText(/^\d+ lines$/);
+    await long.waitFor();
+    assert.ok(await long.evaluate((one) => { const { left, top, width, height } = one.getBoundingClientRect(); return one.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }), 'how long it is can be read');
+    assert.equal(await o.page.getByTitle('Open this folder in the file browser').isVisible(), false);
+    // Two lines hold what one does not.
+    await nav(o, /^Files/).click();
+    await show(o, 'Folders').click();
+    await nav(o, /^All projects/).click();
+    for (const name of ['tide-clock', DRIFT]) await row(o, name).click();
+    await row(o, 'Command output').waitFor();
+    assert.deepEqual(await files(o).locator('.kind .tone').evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight + 1).map((one) => one.textContent)), []);
+  }, { width: 1024, height: 720 }],
   ['in a small window a file tells its size and date, and a row with the keyboard is in sight', async (o) => {
     const zoom = (by: number): Promise<void> => o.app.evaluate(({ BrowserWindow }, by) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(by), by);
+    await nav(o, /^Conversations/).click();
+    const strip = results(o).locator('.strip').filter({ hasText: /\+\d/ }).first();
+    assert.ok(await strip.evaluate((one) => one.scrollWidth <= one.clientWidth), 'how many more pictures there are can be read');
     await nav(o, /^Files/).click();
     for (const name of ['tide-clock', DRIFT]) await row(o, name).click();
     for (const [name, size] of [['notes-for-marta.md', '141 bytes'], ['drift-by-hour.png', /\d+ KB/], ['a-day.webm', '33 KB']] as const) {

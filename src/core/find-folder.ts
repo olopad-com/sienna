@@ -7,7 +7,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { isFolder, listFolder } from './files.ts';
-import { folderName } from './paths.ts';
+import { anyCase, folderName, isInside } from './paths.ts';
 import type { FolderSuggestion } from './types.ts';
 
 const MOST_FOLDERS = 4000;
@@ -15,7 +15,7 @@ const MOST_FOLDERS = 4000;
 /** Folders on disk whose stored name is `id`. More than one means nobody can tell. */
 export async function foldersNamed(id: string): Promise<string[]> {
   const drive = /^([A-Za-z])--/.exec(id);
-  const root = process.platform === 'win32' ? (drive ? `${drive[1]}:\\` : null) : id.startsWith('-') ? '/' : null;
+  const root = process.platform === 'win32' ? (drive ? `${drive[1]?.toUpperCase()}:\\` : null) : id.startsWith('-') ? '/' : null;
   if (!root) return [];
   const found: string[] = [];
   let visited = 0;
@@ -37,6 +37,8 @@ export async function foldersNamed(id: string): Promise<string[]> {
 }
 
 const SKIP = new Set(['node_modules', 'Library', 'AppData', 'snap']);
+/** In the home folder of macOS. For most of these it asks the person whether Sienna may look inside, once for each, and nobody would know why. */
+const ASKS = new Set(['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures']);
 
 /**
  * Where a missing project may have gone: folders beside the old one, and
@@ -51,9 +53,11 @@ export async function suggestFolders(old: string, touched: Iterable<string>, hom
     if (wanted.length === 40) break;
   }
 
+  const asks = (folder: string): boolean => process.platform === 'darwin' && path.dirname(folder) === homeDir && ASKS.has(path.basename(folder)) && !isInside(old, folder);
   const candidates = new Set<string>();
   for (const entry of await listFolder(path.dirname(old))) {
-    if (entry.isDirectory() && !entry.name.startsWith('.')) candidates.add(path.join(path.dirname(old), entry.name));
+    const beside = path.join(path.dirname(old), entry.name);
+    if (entry.isDirectory() && !entry.name.startsWith('.') && !asks(beside)) candidates.add(beside);
   }
   const name = path.basename(old).toLowerCase();
   const ends = Date.now() + limit;
@@ -70,6 +74,7 @@ export async function suggestFolders(old: string, touched: Iterable<string>, hom
           for (const entry of await listFolder(folder)) {
             if (!entry.isDirectory() || entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
             const full = path.join(folder, entry.name);
+            if (asks(full)) continue;
             if (entry.name.toLowerCase() === name) candidates.add(full);
             next.push(full);
           }
@@ -99,7 +104,8 @@ export async function suggestFolders(old: string, touched: Iterable<string>, hom
 
 /** The first folder that encodes to `id`, preferring one that still exists. */
 export async function pickFolder(id: string, written: string[]): Promise<string | null> {
-  const matching = [...new Set(written)].filter((folder) => folderName(folder) === id);
+  // The very name goes first: when a folder has changed its capitals, both spellings are written somewhere.
+  const matching = [...new Set(written)].filter((folder) => anyCase(folderName(folder)) === anyCase(id)).sort((a, b) => Number(folderName(b) === id) - Number(folderName(a) === id));
   for (const folder of matching) if (await isFolder(folder)) return folder;
   if (matching[0]) return matching[0];
   const onDisk = await foldersNamed(id);

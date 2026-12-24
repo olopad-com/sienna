@@ -5,7 +5,9 @@
  * it came for.
  */
 import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { orIfMissing, writeWhole } from './files.ts';
+import { oneDrive } from './paths.ts';
 
 export type FolderSettings = Record<string, unknown>;
 
@@ -22,8 +24,22 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 export const sameKey = (a: string, b: string): boolean => a.replaceAll('\\', '/') === b.replaceAll('\\', '/');
 
 /** Writes a path the way an existing key is written: Windows keys use forward slashes. */
-export const keyLike = (folder: string, example: string | undefined): string =>
-  process.platform === 'win32' && (example === undefined || example.includes('/')) ? folder.replaceAll('\\', '/') : folder;
+export const keyLike = (folder: string, example: string | undefined): string => {
+  const key = process.platform === 'win32' && (example === undefined || example.includes('/')) ? folder.replaceAll('\\', '/') : folder;
+  return /^[a-z]:/.test(example ?? '') ? key.replace(/^[A-Z]:/, (drive) => drive.toLowerCase()) : key;
+};
+
+/** The folder a key stands for, as Sienna writes it everywhere else. */
+export const folderOf = (key: string): string => oneDrive(path.normalize(key));
+
+/** What is kept for one folder. On Windows it can be there twice: as `C:/app` from a terminal and as `c:/app` from VS Code. */
+export function settingsOf(config: ConfigShape | null, folder: string | null): { key: string; settings: FolderSettings } | null {
+  const [first, ...more] = Object.entries(config?.projects ?? {}).filter(([key]) => folderOf(key) === folder);
+  return first ? { key: first[0], settings: more.reduce((all, [, one]) => mergeSettings(one, all), first[1]) } : null;
+}
+
+/** Where a folder's settings go: to the entry it has, in whichever spelling, or into a new one that is written like the example. */
+export const keyFor = (config: ConfigShape, folder: string, example: string | undefined): string => settingsOf(config, folder)?.key ?? keyLike(folder, example);
 
 export async function readConfig(file: string): Promise<ConfigShape> {
   try {

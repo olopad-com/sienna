@@ -40,6 +40,7 @@
   dialog { width: 100vw; height: 100vh; max-width: none; max-height: none; padding: 64px 40px; border: 0; background: color-mix(in srgb, var(--ground) 94%, transparent); color: var(--ink); display: grid; place-items: center; overflow: hidden; }
   dialog::backdrop { background: none; }
   img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: 8px; background: var(--under, none); }
-  .close { position: absolute; top: 14px; right: 16px; }
+  /* It lies over the header, which moves the window wherever nothing says otherwise. */
+  .close { position: absolute; top: 14px; right: calc(var(--window-buttons) + 16px); -webkit-app-region: no-drag; }
   .more { position: absolute; bottom: 14px; left: 50%; translate: -50%; display: flex; align-items: center; gap: 8px; padding: 2px; border-radius: 8px; background: var(--raised); }
 </style>

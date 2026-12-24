@@ -49,7 +49,7 @@ function toHit(item: Item, body: string, found: { at: number; length: number; co
 
 export class Search {
   readonly #library: ClaudeLibrary;
-  #texts = new Map<string, { modified: number; text: string }>();
+  #texts = new Map<string, { modified: number; bytes: number; text: string }>();
 
   constructor(library: ClaudeLibrary) {
     this.#library = library;
@@ -92,7 +92,7 @@ export class Search {
       if (found) scored.conversations.push({ score: found.score, time: conversation.modified, hit: toHit(conversation, index.text, found, found.at < 0 ? null : recordAt(index, found.at)) });
     }
     for (const project of this.#library.projects) {
-      for (const file of [...this.#library.filesNow(project.id), ...(await this.#library.beside(project.id))]) {
+      for (const file of [...this.#library.filesNow(project.id), ...(await this.#library.beside(project.id, true))]) {
         const name = file.title ?? file.file.slice(file.file.lastIndexOf('/') + 1);
         if (query.words.every((word) => word.test(file.file) || word.test(name))) {
           scored.files.push({ score: query.words.every((word) => word.test(name)) ? 1 : 0, time: file.modified, hit: { item: file, before: '', match: '', after: '', count: 1, message: null } });
@@ -115,10 +115,11 @@ export class Search {
 
   async #noteText(note: Note): Promise<string> {
     const before = this.#texts.get(note.path);
-    if (before?.modified === note.modified) return before.text;
-    const { fields, body } = splitFrontmatter(await fsp.readFile(note.path, 'utf8').catch(() => ''));
+    if (before?.modified === note.modified && before.bytes === note.bytes) return before.text;
+    const source = await fsp.readFile(note.path, 'utf8').catch(() => null);
+    const { fields, body } = splitFrontmatter(source ?? '');
     const text = `${fields.description ?? ''}\n${body}`.trimStart();
-    this.#texts.set(note.path, { modified: note.modified, text });
+    if (source !== null) this.#texts.set(note.path, { modified: note.modified, bytes: note.bytes, text });
     return text;
   }
 }

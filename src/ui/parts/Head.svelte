@@ -8,14 +8,16 @@
   import Glyph from './Glyph.svelte';
 
   /** The top of whatever is open: what it is, in its colour, its name, and what can be done with it. */
-  let { kind, title, live = '', projectId, large = false, heading = $bindable(), meta, children }: {
+  let { kind, title, live = false, projectId, large = false, waiting = false, heading = $bindable(), meta, children }: {
     kind: Pick<Kind, 'tone' | 'icon'> & { word?: string };
     title: string;
-    /** Said instead of the kind while it is going on, as in "Being written". */
-    live?: string;
+    /** Said while it is going on, as in "Open in Claude Code now". `true` when one of the facts says it. */
+    live?: string | boolean;
     projectId?: string;
     /** Two lines, for a page to read from the top. */
     large?: boolean;
+    /** The buttons can't be used yet, but have their room: a title that wraps when they come would move the page. */
+    waiting?: boolean;
     /** To put the keyboard there. */
     heading?: HTMLElement;
     /** Facts, each in an element of its own. */
@@ -33,12 +35,12 @@
 </script>
 
 {#snippet name()}
-  <Glyph {kind} size={large ? 42 : 36} now={live !== ''} />
+  <Glyph {kind} size={large ? 42 : 36} now={Boolean(live)} />
   <div class="words">
     <h1 {title} tabindex="-1" bind:this={heading}>{title}</h1>
     <p class="meta">
       {#if kind.word}<strong class="tone">{kind.word}</strong>{/if}
-      {#if live}<span class="live">{live}</span>{/if}
+      {#if typeof live === 'string' && live}<span class="live">{live}</span>{/if}
       {#if projectId && !large}<button class="project" onclick={() => store.open({ at: 'project', projectId })}><Folder size={15} />{store.name(projectId)}</button>{/if}
       {@render meta?.()}
     </p>
@@ -53,7 +55,7 @@
   {:else}
     <div class="name">{@render name()}</div>
   {/if}
-  <div class="actions">{@render children?.()}</div>
+  <div class={['actions', { waiting }]}>{@render children?.()}</div>
   {#if large}<div class="name">{@render name()}</div>{/if}
 </header>
 
@@ -74,6 +76,7 @@
   .project:hover { color: var(--ink); }
   .inside { min-width: 0; }
   .actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 2px; }
+  .waiting { visibility: hidden; }
   header :global(.button.quiet:hover:not(:disabled)) { background: rgb(255 255 255 / 0.08); }
   .button:disabled { background: none; }
   /* Where the page stands in the place of its list. */

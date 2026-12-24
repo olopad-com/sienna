@@ -67,18 +67,23 @@ const ready = alone(async () => {
 }).catch(() => undefined);
 
 let preparing: Promise<void> | null = null;
+let tells = false;
 /** Reads conversations for searching, in the background and again when there are new ones. */
-const prepare = (): void => {
-  preparing ??= search
+const prepare = (aloud = true): Promise<void> => {
+  tells ||= aloud;
+  return (preparing ??= search
     .prepare((done, total) => {
-      if (done === total || done % 5 === 0) tell('indexed', { done, total });
+      if (tells && (done === total || done % 5 === 0)) tell('indexed', { done, total });
     })
-    .finally(() => (preparing = null));
+    .finally(() => {
+      [preparing, tells] = [null, false];
+    }));
 };
 
 const api: Service = {
-  async scan() {
+  async scan(back) {
     await ready;
+    if (back) library.searchAgain();
     return library.scan();
   },
   async recovered() {
@@ -89,9 +94,12 @@ const api: Service = {
     const ids = projectId === undefined ? library.projects.map((one) => one.id) : [projectId];
     if (count) {
       for (const id of ids) await library.files(id);
-      prepare();
+      // The few lines that came since are read at once, for this answer. A whole conversation takes longer, and is told of when it is read.
+      const whole = library.unread().some((one) => one.prompts === null);
+      const read = prepare(whole);
+      if (!whole) await read;
     }
-    const mine = async (id: string): Promise<ScratchFile[]> => [...library.filesNow(id), ...(await library.beside(id))];
+    const mine = async (id: string): Promise<ScratchFile[]> => [...library.filesNow(id), ...(await library.beside(id, id !== projectId))];
     const filesBy: Record<string, number> = {};
     for (const { id, files } of library.projects) if (files !== null) filesBy[id] = (await mine(id)).length;
     const files = (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified);
@@ -104,7 +112,7 @@ const api: Service = {
     };
   },
   search(text, projectId) {
-    prepare();
+    void prepare();
     return search.run(text, projectId);
   },
   async note(projectId, file) {
@@ -123,16 +131,16 @@ const api: Service = {
     const file = browser.file(ref);
     return mayRead(file) ? readText(file.path, from, encoding) : null;
   },
-  async follow(ref, known) {
+  async follow(ref, known, only) {
     let file;
     try {
       file = browser.file(ref);
     } catch {
       return { state: 'gone' };
     }
-    return mayRead(file) ? follow(file.path, known) : { state: 'new' };
+    return mayRead(file) ? follow(file.path, known, only) : { state: 'new' };
   },
-  sessionFiles: async (projectId, sessionId) => (await library.files(projectId)).filter((one) => one.sessionId === sessionId),
+  sessionFiles: (projectId, sessionId) => library.filesOf(projectId, sessionId),
   suggest: (projectId) => library.suggest(projectId),
   planCarry: (request) => planCarry(library, request),
   carry: (request) => alone(() => changed(() => carry(library, journal, request))),

@@ -66,7 +66,7 @@ export interface Conversation {
   prompts: number | null;
   /** The first thing they wrote. */
   opening: string;
-  /** Scratchpad folder, when it still exists. */
+  /** Scratchpad folder, when there was one at the last look. */
   scratchpad: string | null;
 }
 
@@ -177,6 +177,8 @@ export interface TextPart {
 export type Followed =
   | { state: 'same' }
   | { state: 'more'; part: TextPart }
+  /** The same file still, when nothing else was asked. */
+  | { state: 'there'; size: number; modified: number }
   /** Written anew: what was read before no longer holds. */
   | { state: 'new' }
   | { state: 'gone' };
@@ -258,6 +260,8 @@ export interface Transcript {
   from: number;
   to: number;
   total: number;
+  /** Another number each time the file is written anew. What was read before then is no longer what it says. */
+  anew: number;
 }
 
 export type CarryMode = 'move' | 'copy' | 'share';

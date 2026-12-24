@@ -254,7 +254,7 @@
 <!-- A button that had the keyboard can go with its picture. -->
 <svelte:window onkeydown={(event) => event.target === document.body && keys(event)} />
 <dialog aria-label="{baseName(file.file)}, {at + 1} of {files.length}" {@attach show} oncancel={(event) => { event.preventDefault(); close(); }} onkeydown={keys} onpointermove={leave}>
-  <header class="k-{kind.tone}">
+  <header class={['k-' + kind.tone, { mac: store.info?.platform === 'darwin' }]}>
     <div class="what">
       <h2><Name text={baseName(file.file)} /></h2>
       <p>
@@ -316,7 +316,8 @@
   dialog { container-type: inline-size; position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--ground); color: var(--ink); animation: appear 0.18s var(--ease); }
   dialog[open] { display: flex; flex-direction: column; }
   dialog::backdrop { background: var(--ground); }
-  header { flex: none; display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 8px 12px 8px 20px; background: var(--surface); -webkit-app-region: no-drag; }
+  header { flex: none; display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 8px calc(var(--window-buttons) + 12px) 8px calc(env(titlebar-area-x, 0px) + 20px); background: var(--surface); -webkit-app-region: no-drag; }
+  .mac { padding-left: 84px; }
   .what { flex: 1; min-width: 0; }
   h2 { font-size: 17px; line-height: 24px; }
   header p { display: flex; gap: 0 14px; font-size: 14px; color: var(--soft); white-space: nowrap; overflow: hidden; }

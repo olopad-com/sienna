@@ -216,6 +216,7 @@
   @container (max-width: 860px) {
     .table:not(.beside) { --cols: minmax(0, 1fr) minmax(0, 176px) 98px 132px; }
     .long, .follow { display: none; }
+    .kind .tone { white-space: normal; line-height: 1.25; }
     .short { display: inline; }
     .heads, .table:not(.beside) .scroll { padding-left: 8px; }
     .table:not(.beside) .row:not(.off) .about { display: none; }

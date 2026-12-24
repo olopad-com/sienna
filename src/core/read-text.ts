@@ -3,6 +3,7 @@
  * still being written. Nothing is kept between calls: whoever reads says how
  * far it got, so a reader that goes away leaves nothing behind.
  */
+import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import type { Encoding, Followed, TextPart } from './types.ts';
 
@@ -11,6 +12,8 @@ const WHOLE = 4 << 20;
 const PART = 2 << 20;
 const HEAD = 8000;
 const MARK = 64;
+/** Up to here all that was read is compared with the file again, and not only its last bytes. */
+const COMPARED = 1 << 20;
 const NEWLINE = 10;
 
 export type From = 'start' | 'end' | { before: number } | { after: number };
@@ -58,12 +61,12 @@ async function readPart(handle: Handle, from: From, known?: Encoding, sizes = { 
   return {
     text: new TextDecoder(encoding).decode(bytes).replace(/^\0+/, ''), from: start, to: end, size, modified: stat.mtimeMs, encoding,
     linesBefore: from === 'end' ? await countLines(handle, start, encoding) : from === 'start' ? 0 : null,
-    id: `${stat.dev}:${stat.ino}`, mark: await markAt(handle, end),
+    id: `${stat.dev}:${stat.ino}`, mark: await markAt(handle, end, bytes),
   };
 }
 
-/** What happened to a file since `known` was read. */
-export async function follow(file: string, known: Known): Promise<Followed> {
+/** What happened to a file since `known` was read. Only a look reads nothing of what is new, however much it is. */
+export async function follow(file: string, known: Known, only?: 'look'): Promise<Followed> {
   const handle = await fsp.open(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
     throw error;
@@ -72,14 +75,14 @@ export async function follow(file: string, known: Known): Promise<Followed> {
   try {
     const { size, mtimeMs, dev, ino } = await handle.stat();
     if (`${dev}:${ino}` !== known.id || size < known.size) return { state: 'new' };
+    if (only) return (await markAt(handle, known.to)) === known.mark ? { state: 'there', size, modified: mtimeMs } : { state: 'new' };
     if (size === known.size && mtimeMs !== known.modified) return { state: 'new' };
     // Less than a character is not worth coming for; anything more has not been read yet.
     if (size === known.size && known.to >= size - 3) return { state: 'same' };
-    // A longer file may be the old one with more at its end, or something else altogether.
-    if ((await markAt(handle, known.to)) !== known.mark) return { state: 'new' };
     // What an empty file is written in shows when the first of it comes.
     const part = await readPart(handle, { after: known.to }, known.to ? known.encoding : undefined);
-    return part ? { state: 'more', part } : { state: 'new' };
+    // A longer file may be the old one with more at its end, or something else altogether, also since a moment ago.
+    return part && (await markAt(handle, known.to)) === known.mark ? { state: 'more', part } : { state: 'new' };
   } finally {
     await handle.close();
   }
@@ -98,7 +101,12 @@ async function readAt(handle: Handle, position: number, length: number): Promise
   return buffer.subarray(0, done);
 }
 
-const markAt = async (handle: Handle, end: number): Promise<string> => (await readAt(handle, Math.max(0, end - MARK), Math.min(end, MARK))).toString('latin1');
+/** Tells later whether a file still says the same up to `end`. `read`: the last bytes before that, as they were when they were read. */
+async function markAt(handle: Handle, end: number, read: Buffer = Buffer.alloc(0)): Promise<string> {
+  const start = end <= COMPARED ? 0 : end - MARK;
+  const before = await readAt(handle, start, end - read.length - start);
+  return createHash('sha1').update(before).update(read.subarray(-(end - start) || read.length)).digest('base64');
+}
 
 async function guess(handle: Handle, size: number): Promise<Encoding | null> {
   const head = await readAt(handle, 0, Math.min(size, HEAD));

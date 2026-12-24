@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, utilityProcess, type OpenDialogOptions, type UtilityProcess } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { allowed, findLocations } from '../core/paths.ts';
 import type { Answer, Host } from '../shared/api.ts';
@@ -72,6 +73,15 @@ const OPENS = /\.(html?|svg|png|jpe?g|gif|webp|avif|bmp|pdf|mp4|m4v|mov|webm|ogv
 /** Backups and exports the person saved in this run, so that "Show" works for them. */
 const saved = new Set<string>();
 
+/** Windows can't name the Documents folder when it is on a drive that is gone, and says so by throwing. */
+const documents = (): string => {
+  try {
+    return app.getPath('documents');
+  } catch {
+    return os.homedir();
+  }
+};
+
 const host: Host = {
   async info() {
     const { checkForUpdates, quiet } = await readStored();
@@ -88,7 +98,7 @@ const host: Host = {
   chooseFolder: (title, start) => choose({ title, buttonLabel: 'Choose this folder', ...(start && fs.existsSync(start) ? { defaultPath: start } : {}), properties: ['openDirectory', 'createDirectory'] }),
   chooseBackup: () => choose({ title: 'Choose a backup', filters: FILTERS.backup, properties: ['openFile'] }),
   async saveAs(name, kind) {
-    const options = { title: 'Save as', defaultPath: path.join(app.getPath('documents'), name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')), filters: FILTERS[kind] };
+    const options = { title: 'Save as', defaultPath: path.join(documents(), name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')), filters: FILTERS[kind] };
     const { canceled, filePath } = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
     if (canceled || !filePath) return null;
     const file = kind === 'backup' && !path.extname(filePath) ? `${filePath}.sienna` : filePath;
@@ -192,7 +202,7 @@ function openWindow(): void {
 
 const menu = (): Menu =>
   Menu.buildFromTemplate([
-    ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }, { role: 'fileMenu' as const }] : []),
     { role: 'editMenu' },
     { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
     { role: 'windowMenu' },
@@ -205,6 +215,7 @@ void app.whenReady().then(() => {
   service = startService();
   openWindow();
   app.on('activate', () => {
+    leaving = false;
     if (!window) openWindow();
   });
 });

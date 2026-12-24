@@ -75,8 +75,9 @@ markdown.renderer.rules.image = (tokens, index, _options, env) => {
   // `//example.org/a.png` is on the network too. As a path, Windows would look for it on that computer.
   const source = String(token.attrGet('src') ?? '').replace(/^(?:[\\/]|%5C){2}/i, 'https://');
   const text = escape(token.content || source);
-  if (/^[a-z][a-z0-9+.-]*:/i.test(source) || !page.folder) return `${linkTo(source, page)}${text}</a>`;
-  const file = source.startsWith('/') ? decode(source) : `${page.folder}/${decode(source)}`;
+  const drive = /^[a-z]:(?:[\\/]|%5C)/i.test(source);
+  if ((!drive && /^[a-z][a-z0-9+.-]*:/i.test(source)) || !page.folder) return `${linkTo(source, page)}${text}</a>`;
+  const file = drive || source.startsWith('/') ? decode(source) : `${page.folder}/${decode(source)}`;
   return `<img src="${escape(fileUrl(file))}" alt="${text}" loading="lazy" crossorigin="anonymous">`;
 };
 markdown.renderer.rules.softbreak = (_tokens, _index, _options, env) => (pageOf(env).breaks ? '<br>\n' : '\n');

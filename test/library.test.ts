@@ -287,6 +287,101 @@ test('shows what is said in a conversation at once, without reading everything a
   // Written anew and shorter: nothing of the old text may stay.
   await fsp.writeFile(file, `${JSON.stringify(said)}\n`);
   assert.deepEqual((await library.asks(id, sessionId)).map((one) => one.text), ['And the moon?']);
+  // With as many messages as before, only this tells.
+  const { anew, total } = await library.transcript(id, sessionId, 0);
+  assert.equal(after.anew, before.anew);
+  assert.notEqual(anew, after.anew);
+  await fsp.writeFile(file, `${JSON.stringify({ ...said, message: { role: 'user', content: 'And the stars, and the sun?' } })}\n`);
+  const last = await library.transcript(id, sessionId, 0);
+  assert.deepEqual([last.total, last.anew === anew], [total, false]);
+  // Nor do length and end tell when a word further up is another one.
+  await fsp.writeFile(file, `${JSON.stringify(said)}\n${JSON.stringify({ ...said, message: { role: 'assistant', content: [{ type: 'text', text: 'tide '.repeat(200) }] } })}\n`);
+  const long = await library.transcript(id, sessionId, 0);
+  await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('And the moon?', 'And the boat?'));
+  await library.scan();
+  assert.ok(library.unread().some((one) => one.sessionId === sessionId), 'for searching, too');
+  const edited = await library.transcript(id, sessionId, 0);
+  assert.deepEqual([edited.total, edited.anew === long.anew, (await library.asks(id, sessionId))[0]?.text], [2, false, 'And the boat?']);
+  assert.ok(!library.unread().some((one) => one.sessionId === sessionId));
+  // Nor is a number given again when the file was gone in between.
+  await fsp.rename(file, `${file}.away`);
+  await assert.rejects(library.transcript(id, sessionId, 0), /no longer there/);
+  await fsp.rename(`${file}.away`, file);
+  await library.scan();
+  assert.ok(![before.anew, anew, last.anew].includes((await library.transcript(id, sessionId, 0)).anew));
+});
+
+test('a conversation that is written anew at the very moment it is read comes right with the next look', async (t) => {
+  const { library, code } = await bench(t);
+  const id = folderName(code('tide-clock'));
+  const { sessionId, path: file } = library.conversations(id).find((one) => one.title === 'Fix the spring tide drift')!;
+  const said = (text: string): string => `${JSON.stringify({ type: 'user', uuid: text, timestamp: '2026-03-14T10:00:00Z', message: { role: 'user', content: text } })}\n`;
+  await library.transcript(id, sessionId, 0);
+  // Between the look at whether it is still the same and the reading of what is new.
+  const other = Array.from({ length: 400 }, (_, i) => said(`Word ${i}`)).join('');
+  await fsp.appendFile(file, said('One more'));
+  const { createReadStream, openSync } = fs;
+  const stream = mock.method(fs, 'createReadStream', (...args: Parameters<typeof createReadStream>) => {
+    fs.writeFileSync(file, other);
+    return createReadStream(...args);
+  });
+  const { total } = await library.transcript(id, sessionId, 0);
+  stream.mock.restore();
+  assert.equal(total, 400);
+  // While all of it is read once more: the start of one text, and the end of another that is as long.
+  const [buoys, boats] = ['Buoy', 'Boat'].map((word) => Buffer.from(Array.from({ length: 400 }, (_, i) => said(`${word} ${i}`)).join(''))) as [Buffer, Buffer];
+  await fsp.writeFile(file, buoys);
+  let times = 0;
+  const halves = mock.method(fs, 'createReadStream', (...args: Parameters<typeof createReadStream>) => {
+    if (times++) return createReadStream(...args);
+    fs.writeFileSync(file, boats);
+    return Readable.from([buoys.subarray(0, 40_000), boats.subarray(40_000)]) as unknown as fs.ReadStream;
+  });
+  await library.transcript(id, sessionId, 0);
+  halves.mock.restore();
+  assert.ok((await library.asks(id, sessionId)).every((ask) => ask.text.startsWith('Boat')));
+  await fsp.writeFile(file, other);
+  await library.transcript(id, sessionId, 0);
+  // While its messages are read it is empty for a moment.
+  const empty = `${file}.empty`;
+  await fsp.writeFile(empty, '');
+  const opened = mock.method(fs, 'openSync', () => openSync(empty, 'r'));
+  const torn = await library.transcript(id, sessionId, 0);
+  opened.mock.restore();
+  assert.equal(torn.messages.length, 0);
+  const whole = await library.transcript(id, sessionId, 0);
+  assert.equal(whole.messages.length, 400);
+  assert.notEqual(whole.anew, torn.anew, 'or nobody would know that something is missing');
+  assert.equal((await library.transcript(id, sessionId, 0)).anew, whole.anew);
+});
+
+test('what was counted before a change of Sienna’s own is not kept after it, and two looks have one order', async (t) => {
+  const { library, code } = await bench(t);
+  const id = folderName(code('tide-clock'));
+  const { sessionId } = library.conversations(id).find((one) => one.title === 'Fix the spring tide drift')!;
+  const [pad = ''] = library.scratchpads(id, sessionId);
+  library.forget();
+  const early = library.files(id);
+  assert.equal(await library.files(id), await early, 'counted once for both');
+  library.forget();
+  const old = library.files(id);
+  await fsp.writeFile(path.join(pad, 'new.txt'), 'new');
+  library.forget();
+  const now = await library.files(id);
+  await old;
+  assert.ok(now.some((one) => one.file === 'new.txt'));
+  assert.equal(library.filesNow(id), now, 'the older count came to its end, and is not what is known');
+  await fsp.writeFile(path.join(pad, 'newer.txt'), 'newer');
+  assert.ok((await library.filesOf(id, sessionId)).some((one) => one.file === 'newer.txt'), 'the open conversation knows at once');
+
+  const notes = (): number => library.project(id).notes;
+  const before = notes();
+  const first = library.scan();
+  await fsp.writeFile(path.join(library.projectFolder(id), 'memory', 'late.md'), 'late');
+  await library.scan();
+  assert.equal(notes(), before + 1);
+  await first;
+  assert.equal(notes(), before + 1);
 });
 
 test('what can’t be read to its end is tried once, until it changes', async (t) => {

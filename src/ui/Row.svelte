@@ -89,11 +89,11 @@
   .date { margin-left: auto; flex: none; }
   [aria-current='true'] :is(.text, .facts) { color: var(--chosen-soft); }
   .strip { display: flex; align-items: center; gap: 6px; padding: 6px 0 5px; }
-  .strip img { width: 56px; height: 38px; object-fit: cover; border-radius: 4px; background: var(--under, var(--raised)); }
+  .strip img { min-width: 0; width: 56px; height: 38px; object-fit: cover; border-radius: 4px; background: var(--under, var(--raised)); }
   mark { background: none; color: var(--ink); font-weight: 600; }
   .picture { display: grid; gap: 4px; padding: 6px; content-visibility: auto; contain-intrinsic-size: auto 102px; }
   .picture span { color: var(--soft); }
   .picture img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; background: var(--under, var(--raised)); }
   /* In a narrow column the facts take a second line for the project rather than losing words. */
-  @container (max-width: 330px) { .row { gap: 10px; padding: 9px 8px; } .left { display: none; } .facts { flex-wrap: wrap; } .facts:has(.place) > :first-child { flex-basis: 100%; } .facts:not(:has(.place)) > :first-child, .place { flex: 1 1 0; } .strip { gap: 4px; } .strip img { width: 36px; height: 28px; } }
+  @container (max-width: 330px) { .row { gap: 10px; padding: 9px 8px; } .facts { flex-wrap: wrap; } .facts:has(.place)::after { content: ''; order: 1; flex-basis: 100%; } .place { order: 2; flex: 1 1 0; } .date { order: 2; } .strip { gap: 4px; } .strip img { width: 36px; height: 28px; } }
 </style>

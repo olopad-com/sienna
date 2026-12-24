@@ -11,7 +11,7 @@ import { languageOf, loadLanguage } from '../languages.ts';
 import { readingKeys } from '../reading-keys.ts';
 import { refOf } from '../store.svelte.ts';
 import { Terminal, type Printed } from '../terminal.ts';
-import { addFresh, addMarks, editorExtensions, fadeFresh, linesOf, setBefore, setFound, setHere, setWaiting } from './editor.ts';
+import { addFresh, addMarks, editorExtensions, fadeFresh, linesOf, mendMeasuring, PRESSED, setBefore, setFound, setHere, setWaiting } from './editor.ts';
 import { findIn, firstFrom, MOST_FOUND, patternOf } from './find.ts';
 import { looksLikeLog, problemsIn } from './levels.ts';
 import { prettyJson, prettyLines } from './pretty.ts';
@@ -30,8 +30,6 @@ const LONGEST_CODE_LINE = 20_000;
 const FRESH = 2600;
 const LIVE = 90_000;
 const LOOK_BACK = 20;
-/** The editor presses text that is higher than this together, to stay within what a browser can lay out. */
-const PRESSED = 7_000_000;
 
 type Side = 'start' | 'end';
 export type Problem = 'error' | 'warn';
@@ -121,6 +119,7 @@ export class Reading {
   readonly #lineLook = new Compartment();
   readonly #wrapping = new Compartment();
   readonly #language = new Compartment();
+  readonly #breakAnew: () => void;
 
   constructor(file: ScratchFile) {
     this.file = file;
@@ -146,6 +145,7 @@ export class Reading {
         }),
       ],
     });
+    this.#breakAnew = mendMeasuring(this.view);
   }
 
   /** Puts the text on the page and keeps it up to date until the page goes. */
@@ -156,10 +156,17 @@ export class Reading {
     };
     document.addEventListener('visibilitychange', wake);
     void this.#open(this.#log ? 'end' : 'start', this.#log);
+    // The window says so before the editor looks at its lines again, which would lose the place. The observer sees everything else.
+    const resized = (): void => this.#resized();
+    window.addEventListener('resize', resized);
+    const sized = new ResizeObserver(resized);
+    sized.observe(this.host);
     const loop = setInterval(wake, POLL);
     const quiet = readingKeys({ start: () => this.toStart(), end: () => this.follow() })(this.view.scrollDOM);
     return () => {
       quiet();
+      window.removeEventListener('resize', resized);
+      sized.disconnect();
       this.#turn = -1;
       clearInterval(loop);
       for (const one of this.#timers) clearTimeout(one);
@@ -306,9 +313,9 @@ export class Reading {
     const cut = this.following || scrolled ? this.#stretch.cutStart(MOST) : { length: 0, breaks: 0 };
     const effects: StateEffect<unknown>[] = [addMarks.of({ at: from, marks, anew: false })];
     const { snapshot } = this;
-    // Pressed together, every line changes its place with each new one. And from the very end the editor goes along to the new end by itself.
+    // Pressed together, or soon to be, every line changes its place with each new one. And from the very end the editor goes along to the new end by itself.
     const { scrollTop, scrollHeight, clientHeight } = this.view.scrollDOM;
-    if (!this.following && !scrolled && (this.view.contentHeight >= PRESSED || scrollHeight - clientHeight - scrollTop < 6)) effects.push(this.#stay());
+    if (!this.following && !scrolled && (this.view.contentHeight >= PRESSED / 2 || scrollHeight - clientHeight - scrollTop < 6)) effects.push(this.#stay());
     if (this.following && text) {
       const batch = ++this.#batch;
       effects.push(addFresh.of({ from: line.length ? (text.startsWith('\n') ? from + 1 : line.from) : from, to: from + text.length, batch }));
@@ -377,6 +384,8 @@ export class Reading {
     const mine = this.#turn;
     let again = false;
     try {
+      // What comes next belongs to what is here only while that is still what the file says.
+      if (!(await (side === 'after' ? this.#measure() : this.#same()))) return false;
       const part = await service.text(refOf(this.file), side === 'before' ? { before: this.from } : { after: this.to }, this.#part.encoding);
       if (mine !== this.#turn) return false;
       if (!part || part.id !== this.#part.id || part.size < this.to) again = true;
@@ -433,6 +442,8 @@ export class Reading {
     if (next === 'again') await this.#again(grown);
     else if (next === 'end') await this.#open('end', true);
     else if (next === 'more') await this.#poll();
+    // Whoever came to the end of the loaded part meanwhile is still waiting for the next one.
+    else this.#edges();
   }
   #waited = false;
   #wait(): void {
@@ -441,17 +452,25 @@ export class Reading {
     this.view.dispatch({ effects: setWaiting.of(this.#waited) });
   }
 
-  /** How long the file is now, while its end is not loaded. */
-  async #measure(): Promise<void> {
+  /** How long the file is now, while its end is not loaded. False when it is another one than what is loaded comes from. */
+  async #measure(): Promise<boolean> {
+    const now = await this.#same();
+    if (!now) return false;
+    // As long as it was, with another date: a word further up may be another one. Windows also gives a log its last date only when its program ends, so this must move nobody: only the first part can be read again in its place.
+    if (now.size === this.size && now.modified !== this.modified && this.#part?.from === 0) return this.#again().then(() => false);
+    if (now.size > this.size) this.grown = true;
+    [this.size, this.modified] = [now.size, now.modified];
+    return true;
+  }
+  /** Null when what is loaded is not from the file that is there now, which is shown then. */
+  async #same(): Promise<{ size: number; modified: number } | null> {
+    if (!this.#part) return null;
     const mine = this.#turn;
-    const file = await service.file(refOf(this.file)).catch(() => null);
-    if (mine !== this.#turn) return;
-    const back = this.gone && file !== null;
-    this.gone = file === null;
-    if (!file) return;
-    if (file.bytes < this.size || back) return this.#again();
-    if (file.bytes > this.size) this.grown = true;
-    [this.size, this.modified] = [file.bytes, file.modified];
+    const now = await service.follow(refOf(this.file), { ...knownOf(this.#part), size: this.size }, 'look').catch(() => null);
+    if (mine !== this.#turn || !now) return null;
+    this.gone = now.state === 'gone';
+    if (now.state === 'new') await this.#again();
+    return now.state === 'there' ? now : null;
   }
 
   /** It was written anew. Shows what it says now where the person was reading. */
@@ -546,7 +565,8 @@ export class Reading {
     // On the way to the end, lines turn out higher or lower than they were taken for.
     if (this.following && left > 4 && Date.now() - this.#jumped < 400) this.view.scrollDOM.scrollTop = scrollHeight;
     else if (this.following && up && left > 4) this.pause('you scrolled up');
-    else if (!this.following && !this.gone && down && left < 3 && this.atEnd && this.phase === 'open' && Date.now() - this.#jumped > 400) this.#resume();
+    // Nor while it looks through the rest: the line that says so makes the text less high, which scrolls it, too.
+    else if (!this.following && !this.gone && down && left < 3 && this.atEnd && this.phase === 'open' && this.looking === null && Date.now() - this.#jumped > 400) this.#resume();
     this.#edges();
   }
   /** Near an end of what is loaded, the next part is fetched before it is needed. */
@@ -554,10 +574,15 @@ export class Reading {
     const { scrollTop, scrollHeight, clientHeight } = this.view.scrollDOM;
     if (this.phase !== 'open' || this.#busy || this.following) return;
     const side = this.from > 0 && scrollTop < clientHeight * 3 ? 'before' : !this.atEnd && scrollHeight - clientHeight - scrollTop < clientHeight * 3 ? 'after' : null;
-    if (side) void this.#neighbour(side).then((more) => more && this.#edges());
+    // Asked again when the text has moved along for the new part, or it would fetch one after the other.
+    if (side) void this.#neighbour(side).then((more) => more && requestAnimationFrame(() => this.#edges()));
   }
   more(side: 'before' | 'after'): void {
-    void this.#neighbour(side);
+    void this.#free().then(() => this.#neighbour(side));
+  }
+  /** What is asked for by hand waits for what is under way, such as a look at the file, and is never left out. */
+  async #free(): Promise<void> {
+    while (this.#busy && this.#turn >= 0) await new Promise((resolve) => setTimeout(resolve, 20));
   }
   #updated(update: ViewUpdate): void {
     this.#straighten();
@@ -567,8 +592,6 @@ export class Reading {
     }
     if (!update.geometryChanged && !update.viewportChanged) return;
     this.moved++;
-    // After measuring its lines it forgets to work out anew how far, and the numbers stand beside the wrong lines. Any change reminds it.
-    if (update.heightChanged && !update.transactions.length && this.view.contentHeight >= PRESSED) this.view.dispatch({});
     const { scrollTop, scrollHeight, clientHeight } = this.view.scrollDOM;
     // The window or the last lines changed their height: the end stays the end.
     if (this.following && scrollHeight - clientHeight - scrollTop > 3) this.view.scrollDOM.scrollTop = scrollHeight;
@@ -580,10 +603,13 @@ export class Reading {
     this.#checking = true;
     requestAnimationFrame(() => this.#later(() => {
       this.#checking = false;
-      const { contentDOM, scrollDOM } = this.view;
+      const { contentDOM, scrollDOM, viewport } = this.view;
       const box = scrollDOM.getBoundingClientRect();
       const lines = [...contentDOM.querySelectorAll('.cm-line')].map((line) => line.getBoundingClientRect());
-      const [last, number] = [lines.at(-1), scrollDOM.querySelector('.cm-numbers')?.lastElementChild];
+      // Below it, an empty last line can be drawn that has no number yet.
+      const { node } = this.view.domAtPos(viewport.to);
+      const last = (node instanceof Element ? node : node.parentElement)?.closest('.cm-line')?.getBoundingClientRect();
+      const number = scrollDOM.querySelector('.cm-numbers')?.lastElementChild;
       const isBare = box.height > 0 && !lines.some(({ top, bottom }) => bottom > box.top && top < box.bottom);
       if (!last || !number || (!isBare && Math.abs(last.top - number.getBoundingClientRect().top) < 2)) return;
       this.view.dispatch({ effects: this.#foundNow() });
@@ -607,8 +633,8 @@ export class Reading {
   }
   #isSeen(at: number): boolean {
     if (at > this.#length) return false;
+    const rect = this.view.coordsAtPos(at); // Goes to where it was sent last, if it isn't there yet.
     const { scrollTop, clientHeight } = this.view.scrollDOM;
-    const rect = this.view.coordsAtPos(at);
     const box = this.view.scrollDOM.getBoundingClientRect();
     if (rect) return rect.top >= box.top && rect.bottom <= box.bottom && (this.wrap || (rect.left > box.left + 60 && rect.right < box.right));
     const block = this.view.lineBlockAt(at);
@@ -669,13 +695,19 @@ export class Reading {
 
   /** Goes through the parts of the file that are not loaded, first back to the start and then on to the end, and opens the first that has a match. */
   async findOn(): Promise<void> {
+    if (this.looking !== null) return;
+    // At once, or a second press would wait, too, and go on from what the first one finds.
+    this.looking = 0;
+    await this.#free();
+    // Written anew by now, it is shown first, or what is found would get the number of another line.
+    await this.#same();
+    await this.#free();
     const pattern = this.#pattern;
-    if (!pattern || !this.#part || this.#busy) return;
+    if (!pattern || !this.#part || this.#busy || this.looking === null) return void (this.looking = null);
     const { encoding, id } = this.#part;
     const mine = this.#turn;
     this.pause('you looked further');
     this.#busy = true;
-    this.looking = 0;
     const all = this.from + this.size - this.to;
     let done = 0;
     try {
@@ -716,7 +748,32 @@ export class Reading {
   setWrap(on: boolean): void {
     this.wrap = on;
     remember(this.#code ? 'wrap-code' : 'wrap', on);
-    this.view.dispatch({ effects: [this.#wrapping.reconfigure(this.#wrapped()), this.following ? this.#bottom(this.#length) : this.view.scrollSnapshot()] });
+    this.#rewrap(this.#wrapping.reconfigure(this.#wrapped()));
+  }
+  /** Breaks the lines in another way, and stays where the person is. */
+  #rewrap(way?: StateEffect<unknown>): void {
+    const { scrollTop, clientHeight } = this.view.scrollDOM;
+    const { from, length, top, height } = this.view.lineBlockAtHeight(scrollTop);
+    // Within a line that is higher than the window, the place is one of its words.
+    const inside = height > clientHeight && scrollTop > top;
+    const place = this.following ? this.#bottom(this.#length) : inside ? EditorView.scrollIntoView(from + Math.round(((scrollTop - top) / height) * length), { y: 'start', yMargin: 0 }) : this.view.scrollSnapshot();
+    this.#jumped = Date.now();
+    const show = (effects: StateEffect<unknown>[]): void => {
+      this.view.dispatch({ effects });
+      this.view.coordsAtPos(0); // Measures at once.
+    };
+    if (way) show([way, place]);
+    this.#breakAnew();
+    show([place]);
+    if (inside) show([place]); // Found by what is drawn, which was not measured the first time.
+  }
+  #wide = 0;
+  /** Lines that are not drawn would keep the height that they had in the old width, and then the place that is read is lost. */
+  #resized(): void {
+    const { clientWidth } = this.host;
+    if (!clientWidth || clientWidth === this.#wide) return;
+    if (this.#wide && this.wrap) this.#rewrap();
+    this.#wide = clientWidth;
   }
   readonly #wrapped = (): Extension => (this.wrap ? EditorView.lineWrapping : []);
   setPretty(on: boolean): void {
@@ -739,6 +796,8 @@ export class Reading {
   }
 
   #later(work: () => void, after: number): void {
+    // A frame that was asked for can come after the page went, and the editor with it.
+    if (this.#turn < 0) return;
     const timer = setTimeout(() => {
       this.#timers.delete(timer);
       work();

@@ -1,44 +1,84 @@
 # Builds Sienna for every system and puts the files in a draft release.
-# Start it by pushing a tag such as v1.0.0, or by hand to only test and build.
+# Start it by pushing a tag such as v1.0.0, or by hand to only test and build. By hand it can also do a part of that, to hunt a fault:
+#   gh workflow run release.yml -f system=windows -f checks=ui -f scenario='closing the window'
 name: Release
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      system:
+        description: Where to run
+        type: choice
+        options: [all, linux, windows, macos, windows and macos]
+        default: all
+      checks:
+        description: What to run. Take out what isn’t needed
+        default: types unit electron cuts ui package
+      scenario:
+        description: Of the window tests (ui), only those with this in their name
 
 permissions:
   contents: read
+
+env:
+  # A tag has no inputs, and then everything runs.
+  CHECKS: ${{ inputs.checks || 'types unit electron cuts ui package' }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, flags: --linux, package: 'release/*x86_64.AppImage' }
-          - { os: windows-latest, flags: --win, package: 'release/win-unpacked/Sienna.exe' }
-          - { os: macos-latest, flags: --mac, package: 'release/mac-universal/Sienna.app/Contents/MacOS/Sienna' }
+        os: ${{ fromJSON('{"all":["ubuntu-latest","windows-latest","macos-latest"],"linux":["ubuntu-latest"],"windows":["windows-latest"],"macos":["macos-latest"],"windows and macos":["windows-latest","macos-latest"]}')[inputs.system || 'all'] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
     steps:
+      - name: Every check asked for exists
+        run: for one in $CHECKS; do [[ " types unit electron cuts ui package " == *" $one "* ]] || { echo "::error::There is no check called $one"; exit 1; }; done
+      # The usual temp folder is on drive C:, where waiting for the disk takes ten times longer than on the drive of this one.
+      - if: runner.os == 'Windows'
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
-      - run: npm ci
+      - id: install
+        run: npm ci
       # Each check runs also when one before it failed: one run then says all there is to say.
       - run: npm run check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(env.CHECKS, 'types') }}
       - run: npm test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(env.CHECKS, 'unit') }}
+        timeout-minutes: 5
       - run: npm run test:electron
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(env.CHECKS, 'electron') }}
+        timeout-minutes: 5
       - run: npm run test:cuts
-        if: ${{ !cancelled() }}
-      - run: npm run build
-        if: ${{ !cancelled() }}
-      - run: npm run test:ui
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(env.CHECKS, 'cuts') }}
+        timeout-minutes: 15
+      - id: build
+        run: npm run build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: npm run test:ui -- "$SCENARIO"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(env.CHECKS, 'ui') }}
+        timeout-minutes: 10
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+      - id: package
+        run: npx electron-builder --publish never
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(env.CHECKS, 'package') }}
+        timeout-minutes: 15
+      # Starts what was packaged (on Windows, the program inside the one-file .exe).
+      - run: |
+          case "$RUNNER_OS" in
+            Linux) npx tsx test/ui/packaged.ts release/*x86_64.AppImage ;;
+            Windows) npx tsx test/ui/packaged.ts release/win-unpacked/Sienna.exe ;;
+            macOS) npx tsx test/ui/packaged.ts release/mac-universal/Sienna.app/Contents/MacOS/Sienna ;;
+          esac
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -47,10 +87,9 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 3
-      - run: npx electron-builder ${{ matrix.flags }} --publish never
-      # Starts what was packaged (on Windows, the program inside the one-file .exe).
-      - run: npx tsx test/ui/packaged.ts ${{ matrix.package }}
+      # Only what passed every check above: without a word about failures in its condition, a step is skipped after one.
       - uses: actions/upload-artifact@v7
+        if: contains(env.CHECKS, 'package')
         with:
           name: ${{ matrix.os }}
           path: |
@@ -61,7 +100,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    # Only for a tag that was pushed: started by hand, a run may have left something out. It is skipped unless every system passed.
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:

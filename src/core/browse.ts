@@ -70,7 +70,7 @@ export class Browser {
   async #under(place: Place): Promise<{ files: ScratchFile[]; counted: boolean }> {
     const projects = place.projectId === null ? this.#library.projects.map((one) => one.id) : [place.projectId];
     const files: ScratchFile[] = [];
-    for (const id of projects) for (const one of [...this.#library.filesNow(id), ...(await this.#library.beside(id))]) if (isBelow(one, place)) files.push(one);
+    for (const id of projects) for (const one of [...this.#library.filesNow(id), ...(await this.#library.beside(id, place.projectId === null))]) if (isBelow(one, place)) files.push(one);
     return { files: files.sort((a, b) => b.modified - a.modified), counted: projects.every((id) => this.#library.project(id).files !== null) };
   }
 
@@ -131,7 +131,7 @@ export class Browser {
     let counted = true;
     for (const { id, name, files: known, running } of this.#library.projects) {
       if (known === null) counted = false;
-      const files = [...this.#library.filesNow(id), ...(await this.#library.beside(id))];
+      const files = [...this.#library.filesNow(id), ...(await this.#library.beside(id, true))];
       if (files.length) folders.push({ type: 'project', name, place: { ...TOP, projectId: id }, running: running.length > 0, ...sum(files) });
     }
     return { folders: folders.sort((a, b) => b.modified - a.modified), counted };

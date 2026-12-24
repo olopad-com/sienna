@@ -19,11 +19,11 @@ import yauzl from 'yauzl';
 import yazl from 'yazl';
 import { mergeMemory } from './carry.ts';
 import { writeTranscript } from './copy-transcript.ts';
-import { keyLike, mergeSettings, readConfig, shareableSettings, type FolderSettings } from './config-file.ts';
-import { exists, isFolder, walk } from './files.ts';
+import { keyFor, mergeSettings, readConfig, settingsOf, shareableSettings, type FolderSettings } from './config-file.ts';
+import { asFiled, exists, isFolder, rename, walk } from './files.ts';
 import type { Change, Journal } from './journal.ts';
 import type { ClaudeLibrary } from './library.ts';
-import { folderName, memoryRoot, SESSION_ID, shortScratchpadName } from './paths.ts';
+import { anyCase, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName } from './paths.ts';
 import { count, formatBytes } from '../shared/format.ts';
 import { isSecret } from '../shared/secrets.ts';
 import type { BackupManifest, BackupOptions, BackupProject, BackupSizes, Outcome, Progress, RestoredProject, RestorePreview, RestoreRequest } from './types.ts';
@@ -171,9 +171,8 @@ export async function backup(library: ClaudeLibrary, options: BackupOptions, to:
   const config = await readConfig(library.at.configFile).catch(() => null);
   const settings: Record<string, FolderSettings> = {};
   for (const project of manifest.projects) {
-    const entry = Object.entries(config?.projects ?? {}).find(([key]) => path.normalize(key) === project.folder);
-    const keep = entry && shareableSettings(entry[1]);
-    if (project.folder && keep && Object.keys(keep).length) settings[project.folder] = keep;
+    const keep = shareableSettings(settingsOf(config, project.folder)?.settings ?? {});
+    if (project.folder && Object.keys(keep).length) settings[project.folder] = keep;
   }
 
   const zip = new yazl.ZipFile();
@@ -202,7 +201,7 @@ export async function backup(library: ClaudeLibrary, options: BackupOptions, to:
       pipeline(zip.outputStream, fs.createWriteStream(part, { mode: 0o600 })).then(resolve, reject);
     });
     await verify(part, manifest, report);
-    await fsp.rename(part, to);
+    await rename(part, to); // A large new file is what a virus scanner looks at first.
   } catch (error) {
     await fsp.rm(part, { force: true });
     throw error;
@@ -300,7 +299,8 @@ export async function previewRestore(library: ClaudeLibrary, file: string): Prom
   const projects = await Promise.all(
     manifest.projects.map(async (project) => {
       const suggestedFolder = project.folder && translateFolder(project.folder, manifest.homeDir, library.at.homeDir);
-      const here = suggestedFolder ? library.projects.find((one) => one.id === folderName(suggestedFolder)) : undefined;
+      const id = suggestedFolder && library.idOf(await asFiled(suggestedFolder));
+      const here = library.projects.find((one) => one.id === id);
       const theirs = shareableSettings((project.folder && settings[project.folder]) || {});
       return { ...project, programs: programs(theirs), suggestedFolder, folderExists: suggestedFolder ? await isFolder(suggestedFolder) : false, here: { notes: here?.notes ?? 0, conversations: here?.conversations ?? 0 } };
     }),
@@ -343,22 +343,24 @@ export async function restore(library: ClaudeLibrary, journal: Journal, request:
     const project = manifest.projects.find((one) => one.id === target.projectId);
     if (!project || !/^[A-Za-z0-9-]+$/.test(project.id)) throw new Error('This backup lists a project it does not describe.');
     if (!path.isAbsolute(target.folder)) throw new Error(`Choose a folder for ${project.name}.`);
-    const id = folderName(target.folder);
-    const memory = folderName(memoryRoot(target.folder));
-    const busy = running.find((one) => folderName(one.cwd) === id || folderName(memoryRoot(one.cwd)) === memory);
-    if (busy && request.mode === 'replace') throw new Error(`Claude Code is open in ${target.folder}. Close it before replacing what is there.`);
+    const folder = await asFiled(target.folder);
+    const id = library.idOf(folder);
+    const memory = library.idOf(memoryRoot(folder));
+    const busy = running.find((one) => anyCase(library.idOf(one.cwd)) === anyCase(id) || anyCase(library.idOf(memoryRoot(one.cwd))) === anyCase(memory));
+    if (busy && request.mode === 'replace') throw new Error(`Claude Code is open in ${folder}. Close it before replacing what is there.`);
     const sessions = new Map<string, string>();
     for (const { id: session } of project.sessions) {
       if (!SESSION_ID.test(session)) throw new Error('This backup lists a conversation with an invalid id.');
       const elsewhere = library.conversations().some((one) => one.sessionId === session && one.projectId !== id);
       sessions.set(session, elsewhere ? randomUUID() : session);
     }
-    destinations.set(project.id, { folder: target.folder, project: id, memory, sessions });
+    destinations.set(project.id, { folder, project: id, memory, sessions });
   }
 
   const names = targets.map((one) => manifest.projects.find((project) => project.id === one.projectId)?.name ?? one.projectId);
   let title = names.length === 1 ? `${names[0]} restored` : names.length ? `${names.length} projects restored` : 'Personal settings restored';
   const tally = { added: 0, kept: 0 };
+  let refused = 0;
   const restored = new Map<string, RestoredProject>();
   for (const [original, { folder, project }] of destinations) {
     restored.set(original, { id: project, name: manifest.projects.find((one) => one.id === original)?.name ?? original, folder, notes: 0, conversations: 0, scratchpadFiles: 0, written: 0 });
@@ -375,6 +377,10 @@ export async function restore(library: ClaudeLibrary, journal: Journal, request:
         done += entry.uncompressedSize;
         report({ task: 'Restoring', done, total: manifest.bytes });
         if (!place) continue;
+        if (entry.fileName.split('/').some(forbidden)) {
+          refused++;
+          continue;
+        }
         if (request.mode === 'replace' && place.clears && !cleared.has(place.clears)) {
           cleared.add(place.clears);
           if (await exists(place.clears)) await change.setAside(place.clears);
@@ -416,8 +422,10 @@ export async function restore(library: ClaudeLibrary, journal: Journal, request:
       const destination = destinations.get(project.id);
       const theirs = destination && project.folder ? settings[project.folder] : undefined;
       if (!destination || !theirs) continue;
-      const key = Object.keys((await readConfig(library.at.configFile)).projects ?? {})[0];
-      const changed = await change.settings(library.at.configFile, keyLike(destination.folder, key), (current) => mergeSettings(shareableSettings(theirs), current));
+      const config = await readConfig(library.at.configFile);
+      // Another folder's entry shows which strokes are used, but not who will open this one.
+      const example = Object.keys(config.projects ?? {}).map(oneDrive)[0];
+      const changed = await change.settings(library.at.configFile, keyFor(config, destination.folder, example), (current) => mergeSettings(shareableSettings(theirs), current));
       const one = restored.get(project.id);
       if (changed && one) one.written++;
     }
@@ -432,9 +440,10 @@ export async function restore(library: ClaudeLibrary, journal: Journal, request:
   const first = destinations.values().next().value;
   const complete = [...restored.values()].filter((one) => !one.written).length;
   const all = tally.kept === 1 ? 'the file in the backup is' : `all ${tally.kept.toLocaleString('en')} files are`;
+  const left = refused ? `. ${count(refused, 'file was', 'files were')} left out, because Windows doesn’t allow ${refused === 1 ? 'its name' : 'their names'}` : '';
   return {
     title: id ? title : 'Nothing was missing', activityId: id, ...(first ? { projectId: first.project } : {}), restored: [...restored.values()],
-    detail: id ? `${count(tally.added, 'file')} added${tally.kept ? `, ${tally.kept.toLocaleString('en')} already here and left alone` : ''}${complete ? `. ${count(complete, 'project was', 'projects were')} complete already` : ''}` : `${all[0]?.toUpperCase()}${all.slice(1)} already here`,
+    detail: (id ? `${count(tally.added, 'file')} added${tally.kept ? `, ${tally.kept.toLocaleString('en')} already here and left alone` : ''}${complete ? `. ${count(complete, 'project was', 'projects were')} complete already` : ''}` : `${all[0]?.toUpperCase()}${all.slice(1)} already here`) + left,
   };
 }
 
@@ -455,10 +464,14 @@ interface Place {
   with?: string;
 }
 
+/** Windows can't write some of these names, and nobody can open or delete the others once they are there. */
+const forbidden = (name: string): boolean =>
+  process.platform === 'win32' && (/[<>:"|?*\u0001-\u001f]|[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name));
+
 /** Where an entry of the backup goes, or null to leave it out. Names are checked, never trusted. */
 function placeFor(library: ClaudeLibrary, name: string, destinations: Map<string, Destination>, personal: boolean, incoming: string): Place | null {
   const parts = name.split('/');
-  if (name.endsWith('/') || parts.some((part) => part === '' || part === '.' || part === '..' || /[\\\0]/.test(part) || (process.platform === 'win32' && /[<>:"|?*]/.test(part)))) return null;
+  if (name.endsWith('/') || parts.some((part) => part === '' || part === '.' || part === '..' || /[\\\0]/.test(part))) return null;
   const [area, first = '', second = '', third = ''] = parts;
   const rest = (from: number): string => path.join(...parts.slice(from));
   const { configDir, projectsDir, tempRoots } = library.at;

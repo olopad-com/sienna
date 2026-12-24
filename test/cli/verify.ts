@@ -151,6 +151,13 @@ const scenarios: Record<string, (box: Sandbox, check: Check, root: string) => Pr
     await carry(await box.open(), box.journal(), request(id, to, 'share'));
     check('a shared memory is read from the second folder', (await box.ask(to, 'hello')).includes(MEMORY));
   },
+  async link(box, check) {
+    const { id } = await box.project('here');
+    const to = path.join(box.home, 'link');
+    await fsp.symlink(await box.folder('disk', 'there'), to);
+    await carry(await box.open(), box.journal(), request(id, to, 'copy'));
+    check('a folder that was chosen through a link has the memory', (await box.ask(to, 'hello')).includes(MEMORY));
+  },
   async restore(box, check, root) {
     const { id, session } = await box.project('code', 'app');
     const file = path.join(box.home, 'app.sienna');

@@ -14,7 +14,7 @@ import path from 'node:path';
 import { changeConfig, sameKey, withLock, type FolderSettings } from './config-file.ts';
 import { copyTranscript } from './copy-transcript.ts';
 import { copy, freeName, linkFolder, listFolder, move, orIfMissing, present, remove, removeEmptyFolders, removeIfEmpty, rename, replaceWith, sameContent, samePlace, settle, unfinished, walk, writeWhole } from './files.ts';
-import { SESSION_ID } from './paths.ts';
+import { anyCase, SESSION_ID } from './paths.ts';
 import type { Activity, Recovered } from './types.ts';
 
 type Step =
@@ -215,9 +215,9 @@ export function ancestors(file: string): string[] {
 
 /** Whether something in one list is, holds or lies in something in the other. */
 function overlap(some: string[], others: string[]): boolean {
-  const places = new Set(others);
-  const above = new Set(others.flatMap(ancestors));
-  return some.some((file) => above.has(file) || ancestors(file).some((folder) => places.has(folder)));
+  const places = new Set(others.map(anyCase));
+  const above = new Set([...places].flatMap(ancestors));
+  return some.map(anyCase).some((file) => above.has(file) || ancestors(file).some((folder) => places.has(folder)));
 }
 
 export class Change {

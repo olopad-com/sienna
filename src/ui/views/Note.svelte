@@ -7,9 +7,10 @@
   const texts = new Map<string, Promise<string>>();
   /** The text of a note, read once for as long as it stays the same. */
   const textOf = (note: Note): Promise<string> => {
-    const key = `${note.modified} ${note.path}`;
+    const key = `${note.modified} ${note.bytes} ${note.path}`;
     let text = texts.get(key);
-    if (!text) texts.set(key, (text = service.note(note.projectId, note.file).then(({ body }) => body, () => '')));
+    // What could not be read just now is asked for again.
+    if (!text) texts.set(key, (text = service.note(note.projectId, note.file).then(({ body }) => body, () => (texts.delete(key), ''))));
     return text;
   };
 </script>
@@ -40,13 +41,15 @@
   let raw = $state(false);
   let asked = 0;
 
-  // Read again when something changed on the disk; what is on screen stays until the new text is there.
+  // Read again with every look at the disk; what is on screen stays until there is a new text.
   $effect(() => {
-    void store.round;
+    void store.looks;
     const mine = ++asked;
     void Promise.all([service.note(projectId, file), service.browse(projectId)]).then(([{ note, body, source }, { notes }]) => {
       if (mine !== asked) return;
-      [shown, error] = [{ note, body, source, notes }, null];
+      const next = { note, body, source, notes };
+      if (JSON.stringify(next) !== JSON.stringify(shown)) shown = next;
+      error = null;
       void pointsHere(note, notes).then((found) => mine === asked && (pointing = found));
     }, (caught: Error) => mine === asked && (error = caught));
     return () => void asked++;

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { oneDrive } from './paths.ts';
 import type { FileLook } from './types.ts';
 
 export interface Entry {
@@ -276,7 +277,15 @@ async function fillIn(from: string, to: string): Promise<void> {
 /** Copies a file or folder. Links are copied as links; dates are kept, because Claude Code sorts by them. */
 export async function copy(from: string, to: string): Promise<void> {
   await makeFolder(path.dirname(to));
-  await fsp.cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  await fsp.cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false, ...(process.platform === 'win32' ? { filter: notJunction } : {}) });
+}
+
+/** Copies a junction as one. `cp` would make a symbolic link of it, which Windows only allows to administrators. */
+async function notJunction(from: string, to: string): Promise<boolean> {
+  const target = await fsp.readlink(from).catch(() => null);
+  if (target === null || !path.isAbsolute(target) || !(await isFolder(from))) return true;
+  await fsp.symlink(target, to, 'junction');
+  return false;
 }
 
 /** A link to a folder. Windows needs a junction, which works without administrator rights. */
@@ -296,6 +305,9 @@ export async function linkChain(at: string): Promise<string[]> {
     if (chain.includes(next)) return chain;
   }
 }
+
+/** A folder as Claude Code files it: by its real path, whichever link led there. On Windows that could turn a drive of the network into something else. */
+export const asFiled = async (folder: string): Promise<string> => (process.platform === 'win32' ? oneDrive(path.resolve(folder)) : realFolder(path.resolve(folder)));
 
 /** A folder's real path, also when its last parts don't exist any more. */
 async function realFolder(folder: string): Promise<string> {

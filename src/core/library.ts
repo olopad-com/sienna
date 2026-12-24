@@ -2,20 +2,25 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { readConfig } from './config-file.ts';
+import { folderOf, readConfig } from './config-file.ts';
 import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.ts';
 import { pickFolder, suggestFolders } from './find-folder.ts';
-import { allowed, findLocations, folderName, isInside, memoryRoot, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
+import { allowed, anyCase, findLocations, folderName, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
 import { asksIn, emptyIndex, MARK, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
 import type { Area, Ask, Conversation, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
 
 interface StoredTranscript {
+  projectId: string;
+  sessionId: string;
   file: string;
   bytes: number;
   modified: number;
+  scratchpad: string | null;
   index: TranscriptIndex;
   /** Size and date at the last attempt to read it, also when that failed or its last line was unfinished. */
   tried: string;
+  /** Another number each time it is written anew, and never one that was given before. */
+  anew: number;
   /** Set while the first pass is still to come. */
   read: Promise<TranscriptIndex> | null;
 }
@@ -29,15 +34,26 @@ interface Measured {
 const TMPFS = 0x01021994;
 const MEASURE_AGAIN_AFTER = 20_000;
 const LOOK_BESIDE_AFTER = 2000;
+/** So much longer still where many projects are looked at together and nothing is running in this one. */
+const QUIET_FOR = 13_000;
 
 export class ClaudeLibrary {
   readonly at: Locations;
   #projects: Project[] = [];
   #notes = new Map<string, Note[]>();
+  /** By project and session, as `keyOf` puts them together. */
   #sessions = new Map<string, StoredTranscript>();
   #scratch = new Map<string, Measured>();
+  /** The same of one session, for the page it is open on. */
+  #own = new Map<string, Measured>();
+  #counting = new Map<string, Promise<ScratchFile[]>>();
   #beside = new Map<string, Measured>();
+  #suggested = new Map<string, { until: number; list: FolderSuggestion[] }>();
+  #scanning: Promise<unknown> = Promise.resolve();
+  /** Goes up with every change of Sienna's own: what was being counted meanwhile is not kept. */
+  #changes = 0;
   #written = new Map<string, string>();
+  #times = 0;
 
   constructor(locations: Locations = findLocations()) {
     this.at = locations;
@@ -51,6 +67,12 @@ export class ClaudeLibrary {
     const project = this.#projects.find((one) => one.id === id);
     if (!project) throw new Error('That project is no longer there.');
     return project;
+  }
+
+  /** The name a folder's project has on the disk. That may be `c--code-app` for `C:\code\app`, when VS Code came first. */
+  idOf(folder: string): string {
+    const id = folderName(folder);
+    return (this.#projects.find((one) => one.id === id) ?? this.#projects.find((one) => anyCase(one.id) === anyCase(id)))?.id ?? id;
   }
 
   projectFolder(id: string): string {
@@ -69,14 +91,21 @@ export class ClaudeLibrary {
     this.#written.set(folderName(folder), folder);
   }
 
-  async scan(): Promise<Library> {
+  /** One after the other, or the older of two could have the last word. */
+  scan(): Promise<Library> {
+    const mine = this.#scanning.then(() => this.#scan());
+    this.#scanning = mine.catch(() => undefined);
+    return mine;
+  }
+
+  async #scan(): Promise<Library> {
     const [config, running, settings, entries] = await Promise.all([
       readConfig(this.at.configFile).catch(() => ({ projects: {} })),
       this.running(),
       fsp.readFile(path.join(this.at.configDir, 'settings.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>, () => ({}) as Record<string, unknown>),
       listFolder(this.at.projectsDir),
     ]);
-    const known = Object.keys(config.projects ?? {}).map((key) => path.normalize(key));
+    const known = Object.keys(config.projects ?? {}).map(folderOf);
     // `<project>.<hash>` folders only hold files saved from connectors; they are not projects.
     const ids = entries.filter((entry) => entry.isDirectory() && !/\.[0-9a-f]{16}$/.test(entry.name)).map((entry) => entry.name);
     const projects = (await Promise.all(ids.map((id) => this.#readProject(id, known)))).filter((project) => project !== null);
@@ -87,8 +116,9 @@ export class ClaudeLibrary {
     for (const project of projects) {
       for (const place of links.find((one) => one.id === project.id)?.chain ?? []) byId.get(this.#ownerOfMemory(place) ?? '')?.sharedWith.push(project.id);
       if (project.folder && project.folderState === 'present' && !project.notes) {
-        const root = folderName(memoryRoot(project.folder));
-        if (root !== project.id && byId.get(root)?.notes) project.memoryFrom = root;
+        const root = anyCase(folderName(memoryRoot(project.folder)));
+        const repository = projects.find((one) => anyCase(one.id) === root);
+        if (repository !== project && repository?.notes) project.memoryFrom = repository.id;
       }
     }
     for (const session of running) ownerOf(session, projects)?.running.push(session);
@@ -117,14 +147,15 @@ export class ClaudeLibrary {
         const sessionId = entry.name.slice(0, -6);
         if (!entry.isFile() || !entry.name.endsWith('.jsonl') || !SESSION_ID.test(sessionId)) return;
         const file = path.join(folder, entry.name);
-        const stat = await fsp.stat(file).catch(() => null);
+        const stat = statNow(file);
         if (!stat) return;
-        const before = this.#sessions.get(file);
-        const stored: StoredTranscript = before && before.index.size <= stat.size ? before : { file, bytes: 0, modified: 0, index: emptyIndex(), tried: '', read: null };
+        const before = this.#sessions.get(keyOf(id, sessionId));
+        const stored: StoredTranscript = before && before.index.size <= stat.size ? before : { projectId: id, sessionId, file, bytes: 0, modified: 0, scratchpad: null, index: emptyIndex(), tried: '', anew: ++this.#times, read: null };
         stored.bytes = stat.size;
         stored.modified = stat.mtimeMs;
+        stored.scratchpad = this.scratchpads(id, sessionId)[0] ?? null;
         if (!stored.index.size) await peek(stored);
-        this.#sessions.set(file, stored);
+        this.#sessions.set(keyOf(id, sessionId), stored);
         transcripts.push(stored);
       }),
     );
@@ -132,7 +163,7 @@ export class ClaudeLibrary {
     this.#notes.set(id, notes);
     if (!transcripts.length && !notes.length && !link) return null;
 
-    const written = [this.#written.get(id), ...transcripts.flatMap((one) => one.index.folders), ...known].filter((one) => one !== undefined);
+    const written = [this.#written.get(id), ...transcripts.flatMap((one) => one.index.folders.map(oneDrive)), ...known].filter((one) => one !== undefined);
     const working = await pickFolder(id, written);
     const measured = this.#measuredFor(id);
     return {
@@ -183,7 +214,7 @@ export class ClaudeLibrary {
   async #readNotes(id: string): Promise<Note[]> {
     const folder = await this.memoryFolder(id);
     const { files } = await walk(folder);
-    const texts = await Promise.all(files.filter((one) => one.link === null && /\.(md|txt)$/i.test(one.file)).map(async (one) => ({ ...one, text: await fsp.readFile(one.path, 'utf8').catch(() => '') })));
+    const texts = files.filter((one) => one.link === null && /\.(md|txt)$/i.test(one.file)).map((one) => ({ ...one, text: readNow(one.path) }));
     const index = texts.find((one) => one.file === 'MEMORY.md')?.text ?? '';
     const listed = new Map<string, { title: string; hook: string }>();
     for (const match of index.matchAll(/\[([^\]]+)\]\(([^)]+)\)\s*(?:[—–:-]+\s*(.*))?/g)) {
@@ -209,11 +240,11 @@ export class ClaudeLibrary {
   }
 
   conversations(id?: string): Conversation[] {
+    const projects = new Map(this.#projects.map((one) => [one.id, one]));
     const list: Conversation[] = [];
-    for (const project of this.#projects) {
-      if (id !== undefined && project.id !== id) continue;
-      const folder = this.projectFolder(project.id);
-      for (const stored of this.#sessions.values()) if (path.dirname(stored.file) === folder) list.push(this.#describe(project, stored));
+    for (const stored of this.#sessions.values()) {
+      const project = id === undefined || stored.projectId === id ? projects.get(stored.projectId) : undefined;
+      if (project) list.push(this.#describe(project, stored));
     }
     return list.sort((a, b) => b.modified - a.modified);
   }
@@ -223,27 +254,29 @@ export class ClaudeLibrary {
   }
 
   #stored(projectId: string, sessionId: string): StoredTranscript {
-    const stored = SESSION_ID.test(sessionId) && this.#sessions.get(path.join(this.projectFolder(projectId), `${sessionId}.jsonl`));
+    const stored = this.#sessions.get(keyOf(projectId, sessionId));
     if (!stored) throw new Error('That conversation is no longer there.');
     return stored;
   }
 
   #describe(project: Project, stored: StoredTranscript): Conversation {
-    const sessionId = path.basename(stored.file, '.jsonl');
-    const { index } = stored;
+    const { sessionId, index } = stored;
     return {
       kind: 'conversation', projectId: project.id, sessionId, path: stored.file,
       title: titleOfStored(stored),
-      started: index.started, modified: stored.modified, bytes: stored.bytes, cwd: index.folders[0] ?? null,
+      started: index.started, modified: stored.modified, bytes: stored.bytes, cwd: index.folders[0] === undefined ? null : oneDrive(index.folders[0]),
       running: project.running.some((one) => one.sessionId === sessionId),
       prompts: index.size ? index.asks.length : null, opening: index.firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 160),
-      scratchpad: this.scratchpads(project.id, sessionId)[0] ?? null,
+      scratchpad: stored.scratchpad,
     };
   }
 
   /** Reads what is new in a transcript. Several callers at once share one pass. */
   async index(projectId: string, sessionId: string): Promise<TranscriptIndex> {
-    const stored = this.#stored(projectId, sessionId);
+    return this.#indexOf(this.#stored(projectId, sessionId));
+  }
+
+  async #indexOf(stored: StoredTranscript): Promise<TranscriptIndex> {
     stored.read ??= this.#readOn(stored).finally(() => {
       stored.read = null;
     });
@@ -254,30 +287,55 @@ export class ClaudeLibrary {
     // Claude may have written more since the last scan, or deleted it.
     const now = fs.statSync(stored.file, { throwIfNoEntry: false });
     if (!now) {
-      this.#sessions.delete(stored.file);
+      this.#sessions.delete(keyOf(stored.projectId, stored.sessionId));
       throw new Error('That conversation is no longer there.');
     }
     [stored.bytes, stored.modified] = [now.size, now.mtimeMs];
-    const tried = stateOf(stored);
+    let tried = stateOf(stored);
     if (tried === stored.tried && stored.index.size >= now.size) return stored.index;
     try {
+      const { size, mark } = stored.index;
+      // As long as it was, with another date: a word further up may be another one.
+      const edited = now.size === size && stored.tried.startsWith(`${size}:`);
       // Records can be taken out again. Then nothing is where it was.
-      if (now.size < stored.index.size || (await markOf(stored)) !== stored.index.mark) {
-        const anew = { ...stored, index: emptyIndex() };
-        await peek(anew);
-        stored.index = anew.index;
+      if (now.size < size || edited || (await markOf(stored.file, size)) !== mark) {
+        stored.anew = ++this.#times;
+        await this.#readAnew(stored);
+      } else await readOn(stored.file, stored.index);
+      // Written to while it was read: perhaps anew, and this is the start of one text and the end of another. A second reading has to say the same.
+      for (let next = statNow(stored.file); next; next = statNow(stored.file)) {
+        [stored.bytes, stored.modified] = [next.size, next.mtimeMs];
+        if (stateOf(stored) === tried) break;
+        tried = stateOf(stored);
+        if (await this.#readAnew(stored)) break;
       }
-      return await readOn(stored.file, stored.index);
+      return stored.index;
     } finally {
       stored.tried = tried;
     }
+  }
+
+  /** Reads all of it once more. True when it goes on from what was known, and that still holds. */
+  async #readAnew(stored: StoredTranscript): Promise<boolean> {
+    const { index: old } = stored;
+    const index = emptyIndex();
+    let holds = false;
+    try {
+      await peek({ ...stored, index });
+      await readOn(stored.file, index);
+      holds = index.text.startsWith(old.text) && old.offsets.every((at, i) => at === index.offsets[i]);
+    } finally {
+      stored.index = index;
+      if (!holds) stored.anew = ++this.#times;
+    }
+    return holds;
   }
 
   /** Conversations with something new to read. What could not be read to its end waits until it changes, or it would be read for ever. */
   unread(): Conversation[] {
     return this.conversations().filter((one) => {
       const stored = this.#stored(one.projectId, one.sessionId);
-      return stored.index.size < stored.bytes && stored.tried !== stateOf(stored);
+      return stored.tried !== stateOf(stored);
     });
   }
 
@@ -286,12 +344,16 @@ export class ClaudeLibrary {
   }
 
   async transcript(projectId: string, sessionId: string, from?: number, to?: number): Promise<Transcript> {
-    const index = await this.index(projectId, sessionId);
+    const stored = this.#stored(projectId, sessionId);
+    const index = await this.#indexOf(stored);
+    // Now: while the messages are read, more may come or everything be written anew. Whoever asks again is then told.
+    const { anew } = stored;
     const total = index.offsets.length;
     const end = Math.min(total, Math.max(0, to ?? total));
     const start = Math.max(0, Math.min(end, from ?? end - 80));
     const conversation = this.conversation(projectId, sessionId);
-    return { conversation, messages: await readMessages(conversation.path, index, start, end), from: start, to: end, total };
+    const messages = await readMessages(conversation.path, index, start, end, () => (stored.anew = ++this.#times));
+    return { conversation, messages, from: start, to: end, total, anew };
   }
 
   async asks(projectId: string, sessionId: string): Promise<Ask[]> {
@@ -315,30 +377,27 @@ export class ClaudeLibrary {
 
   /** Sessions with something in the temp folder, whether or not a transcript is left. */
   async sessionIds(projectId: string): Promise<string[]> {
-    const ids = new Set(this.conversations(projectId).map((one) => one.sessionId));
-    for (const one of this.project(projectId).running) if (folderName(one.cwd) === projectId) ids.add(one.sessionId);
+    const ids = new Set<string>();
+    for (const one of this.#sessions.values()) if (one.projectId === projectId) ids.add(one.sessionId);
+    for (const one of this.project(projectId).running) if (this.idOf(one.cwd) === projectId) ids.add(one.sessionId);
     for (const root of this.at.tempRoots) for (const entry of await listFolder(path.join(root, projectId))) if (SESSION_ID.test(entry.name)) ids.add(entry.name);
     return [...ids];
   }
 
   async files(projectId: string): Promise<ScratchFile[]> {
     const before = this.#scratch.get(projectId);
-    const started = Date.now();
-    if (before && started < before.until) return before.files;
+    if (before && Date.now() < before.until) return before.files;
+    const mine = this.#counting.get(projectId) ?? this.#count(projectId).finally(() => this.#counting.delete(projectId));
+    this.#counting.set(projectId, mine);
+    return mine;
+  }
+
+  async #count(projectId: string): Promise<ScratchFile[]> {
+    const [started, changes] = [Date.now(), this.#changes];
     const files: ScratchFile[] = [];
-    for (const sessionId of await this.sessionIds(projectId)) {
-      for (const folder of this.scratchpads(projectId, sessionId)) {
-        const found = await walk(folder, { bundle: true });
-        for (const one of found.files) {
-          if (one.link !== null) continue;
-          files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: lookOf(one.file), title: null, bundle: null, link: null });
-        }
-        for (const one of found.bundles) {
-          files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: 'binary', title: null, bundle: { files: one.files }, link: null });
-        }
-      }
-    }
+    for (const sessionId of await this.sessionIds(projectId)) for (const one of await this.#walkOne(projectId, sessionId)) files.push(one);
     files.sort((a, b) => b.modified - a.modified);
+    if (changes !== this.#changes) return files;
     // What takes long to count is counted less often, so that Sienna stays near one percent of one processor.
     const now = Date.now();
     this.#scratch.set(projectId, { until: now + Math.max(MEASURE_AGAIN_AFTER, (now - started) * 100), files });
@@ -350,14 +409,42 @@ export class ClaudeLibrary {
     return files;
   }
 
-  /** What a project's sessions left beside their scratchpads: output of background commands, and long answers saved as files. */
-  async beside(projectId: string): Promise<ScratchFile[]> {
+  async #walkOne(projectId: string, sessionId: string): Promise<ScratchFile[]> {
+    const files: ScratchFile[] = [];
+    for (const folder of this.scratchpads(projectId, sessionId)) {
+      const found = await walk(folder, { bundle: true });
+      for (const one of found.files) {
+        if (one.link !== null) continue;
+        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: lookOf(one.file), title: null, bundle: null, link: null });
+      }
+      for (const one of found.bundles) {
+        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, look: 'binary', title: null, bundle: { files: one.files }, link: null });
+      }
+    }
+    return files;
+  }
+
+  /** The scratchpad of one session, newest first: what Claude just wrote and speaks of is to be found at once. */
+  async filesOf(projectId: string, sessionId: string): Promise<ScratchFile[]> {
+    const key = keyOf(projectId, sessionId);
+    const before = this.#own.get(key);
+    const [started, changes] = [Date.now(), this.#changes];
+    if (before && started < before.until) return before.files;
+    const files = (await this.#walkOne(projectId, sessionId)).sort((a, b) => b.modified - a.modified);
+    const now = Date.now();
+    if (changes === this.#changes) this.#own.set(key, { until: now + (now - started) * 100, files });
+    return files;
+  }
+
+  /** What a project's sessions left beside their scratchpads: output of background commands, and long answers saved as files. `among`: as one of many. */
+  async beside(projectId: string, among = false): Promise<ScratchFile[]> {
     const before = this.#beside.get(projectId);
-    if (before && Date.now() < before.until) {
+    if (before && Date.now() < before.until + (among && !this.#projects.find((one) => one.id === projectId)?.running.length ? QUIET_FOR : 0)) {
       // Its conversation may have been read since.
       for (const one of before.files) one.title ??= this.titleOf(projectId, one.sessionId, one.area, one.file);
       return before.files;
     }
+    const changes = this.#changes;
     const files: ScratchFile[] = [];
     for (const sessionId of await this.sessionIds(projectId)) {
       for (const area of ['output', 'results'] as const) {
@@ -375,7 +462,7 @@ export class ClaudeLibrary {
         }
       }
     }
-    this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
+    if (changes === this.#changes) this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
     return files;
   }
 
@@ -383,14 +470,14 @@ export class ClaudeLibrary {
   titleOf(projectId: string, sessionId: string, area: Area, file: string): string | null {
     if (area === 'scratchpad') return null;
     const name = path.basename(file).replace(/\.\w+$/, '');
-    return this.#sessions.get(path.join(this.projectFolder(projectId), `${sessionId}.jsonl`))?.index.names.get(name) ?? null;
+    return this.#sessions.get(keyOf(projectId, sessionId))?.index.names.get(name) ?? null;
   }
 
   sessionTitle(projectId: string, sessionId: string): string {
     return this.titleNow(projectId, sessionId) ?? 'A conversation that is gone';
   }
   titleNow(projectId: string, sessionId: string): string | null {
-    const stored = this.#sessions.get(path.join(this.projectFolder(projectId), `${sessionId}.jsonl`));
+    const stored = this.#sessions.get(keyOf(projectId, sessionId));
     return stored ? titleOfStored(stored) : null;
   }
 
@@ -405,22 +492,36 @@ export class ClaudeLibrary {
 
   /** Call after a change, so that the next look reads the disk again. */
   forget(): void {
-    this.#scratch.clear();
-    this.#beside.clear();
+    this.#changes++;
+    for (const one of [this.#scratch, this.#own, this.#counting, this.#beside]) one.clear();
+    this.searchAgain();
     this.#dropGone();
   }
 
   #dropGone(): void {
-    for (const file of this.#sessions.keys()) if (!fs.existsSync(file)) this.#sessions.delete(file);
+    for (const [key, { file }] of this.#sessions) if (!fs.existsSync(file)) this.#sessions.delete(key);
+  }
+
+  /** Call when the person comes back, perhaps from moving a folder. What is being searched meanwhile is not kept either. */
+  searchAgain(): void {
+    this.#suggested = new Map();
   }
 
   async suggest(projectId: string): Promise<FolderSuggestion[]> {
     const project = this.project(projectId);
     if (!project.folder) return [];
+    const suggested = this.#suggested;
+    const before = suggested.get(projectId);
+    const started = Date.now();
+    if (before && started < before.until) return before.list;
     const touched = new Set<string>();
     for (const one of this.conversations(projectId)) for (const file of (await this.index(projectId, one.sessionId).catch(() => null))?.touched ?? []) touched.add(file);
     const taken = new Set(this.#projects.filter((one) => one.conversations).map((one) => one.folder));
-    return suggestFolders(project.folder, touched, this.at.homeDir, (folder) => taken.has(folder));
+    const list = await suggestFolders(project.folder, touched, this.at.homeDir, (folder) => taken.has(folder));
+    // It goes through much of the home folder, and the page asks at every look at the disk.
+    const now = Date.now();
+    suggested.set(projectId, { until: now + Math.min(60_000, Math.max(MEASURE_AGAIN_AFTER, (now - started) * 100)), list });
+    return list;
   }
 
   /** Sessions open in one project at this moment, not at the last scan. */
@@ -437,7 +538,7 @@ export class ClaudeLibrary {
       try {
         const one = JSON.parse(await fsp.readFile(path.join(folder, entry.name), 'utf8')) as Partial<RunningSession> & { procStart?: string };
         if (typeof one.pid !== 'number' || !one.sessionId || !one.cwd || !(await isAlive(one.pid, one.procStart))) continue;
-        list.push({ sessionId: one.sessionId, pid: one.pid, cwd: one.cwd, name: one.name ?? '' });
+        list.push({ sessionId: one.sessionId, pid: one.pid, cwd: oneDrive(one.cwd), name: one.name ?? '' });
       } catch {
         // Written or removed while we read it.
       }
@@ -446,10 +547,22 @@ export class ClaudeLibrary {
   }
 }
 
+/** Asking directly is ten times faster than a promise for each of many small files. */
+const statNow = (file: string): fs.Stats | null => orNull(() => fs.statSync(file));
+const readNow = (file: string): string => orNull(() => fs.readFileSync(file, 'utf8')) ?? '';
+function orNull<T>(work: () => T): T | null {
+  try {
+    return work();
+  } catch {
+    return null;
+  }
+}
+
+const keyOf = (projectId: string, sessionId: string): string => `${projectId}/${sessionId}`;
 const stateOf = ({ bytes, modified }: StoredTranscript): string => `${bytes}:${modified}`;
 
 /** The bytes just before the place up to which a transcript was read. */
-async function markOf({ file, index: { size } }: StoredTranscript): Promise<string> {
+async function markOf(file: string, size: number): Promise<string> {
   if (!size) return '';
   const handle = await fsp.open(file);
   try {
@@ -465,8 +578,8 @@ const titleOfStored = ({ index }: StoredTranscript): string => index.customTitle
 
 /** A session in `~/code/app/api` belongs to the nearest project, not to every folder above it. */
 function ownerOf(session: RunningSession, projects: Project[]): Project | undefined {
-  const own = folderName(session.cwd);
-  return projects.find((one) => one.id === own) ?? projects
+  const own = anyCase(folderName(session.cwd));
+  return projects.find((one) => anyCase(one.id) === own) ?? projects
     .filter((one) => one.folder && isInside(session.cwd, one.folder))
     .sort((a, b) => (b.folder?.length ?? 0) - (a.folder?.length ?? 0))[0];
 }

@@ -31,6 +31,8 @@
 
   const EVERY = 2000;
   const LIVE = 90_000;
+  /** The date of a file that was written so lately may be that of its next change too, where a disk keeps coarse ones. */
+  const COARSE = 4000;
   /** Longer notes are read as they are: formatting them would hold up the window. */
   const LONGEST_NOTE = 1_000_000;
   const folderOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
@@ -50,39 +52,43 @@
   let length = $state(0);
   let talk = $state.raw<string | null>(null);
   let sought = false;
-  let asked = 0;
+  let looking = false;
+  let over = false;
 
-  /** Looks at the file again. What was read stays when it is gone. */
+  /** Looks at the file again. What was read stays when it is gone. One look at a time: where they take longer than the pause between them, each would be dropped for the next, and nothing ever shown. */
   async function look(): Promise<void> {
-    const mine = ++asked;
+    if (looking) return;
+    looking = true;
     now = Date.now();
     try {
       const next = await service.file(ref);
-      if (mine !== asked) return;
+      if (over) return;
       const changed = next.modified !== file?.modified || next.bytes !== file.bytes;
-      if (changed && next.look === 'markdown') {
+      if (next.look === 'markdown' && (changed || now - next.modified < COARSE)) {
         const text = next.bytes > LONGEST_NOTE ? null : ((await service.text(ref, 'start'))?.text ?? null);
-        if (mine !== asked) return;
+        if (over) return;
         note = text;
       }
       if (changed) [broken, blind] = [false, false];
       if (JSON.stringify(next) !== JSON.stringify(file)) file = next;
       [failed, lost] = [null, false];
     } catch (error) {
-      if (mine !== asked) return;
+      if (over) return;
       if (file) lost = true;
       else failed = error as Error;
+    } finally {
+      looking = false;
     }
   }
   $effect(() => {
-    void store.round;
+    void store.looks;
     void look();
   });
   $effect(() => {
     const timer = setInterval(() => document.visibilityState === 'visible' && void look(), EVERY);
     return () => {
       clearInterval(timer);
-      asked = -1;
+      over = true;
     };
   });
   $effect(() => {
@@ -91,7 +97,11 @@
     if (here || sought) return;
     // While something is searched for, the list says nothing about conversations.
     sought = true;
-    void service.browse(projectId).then(({ conversations }) => (talk ??= conversations.find((one) => one.sessionId === sessionId)?.title ?? null), () => undefined);
+    void service.browse(projectId).then(({ conversations }) => {
+      const found = conversations.find((one) => one.sessionId === sessionId);
+      if (found) store.met = found;
+      talk ??= found?.title ?? null;
+    }, () => undefined);
   });
 
   const kind = $derived(file && fileKind(file));
@@ -101,7 +111,7 @@
   /** Files of the same conversation, which a text can lead to. */
   let beside = $state.raw<ScratchFile[]>([]);
   $effect(() => {
-    void store.round;
+    void store.looks;
     if (formatted) void service.sessionFiles(projectId, sessionId).then((found) => (beside = found), () => undefined);
   });
   const neighbour = $derived(neighbourFinder(beside, sessionId, folderOf(file?.path ?? '')));
@@ -174,12 +184,12 @@
   <Head kind={GONE} title={baseName(name)} {projectId} />
   <Failed error={failed} />
 {:else if file && kind}
-  <Head {kind} title={file.title ?? baseName(name)} live={live ? 'Being written' : ''} {projectId}>
+  <Head {kind} title={file.title ?? baseName(name)} {live} {projectId}>
     {#snippet meta()}
       {#if gone}<span class="deleted">Deleted</span>{/if}
       {#if file?.title}<span class="one-line">{baseName(name)}</span>{/if}
       {#if bytes > 0 && shape !== 'link'}<span>{formatBytes(bytes)}</span>{/if}
-      {#if modified && !live}<span>{fullDate(modified)}</span>{/if}
+      {#if modified}<span class={['when', { live }]}><span>{fullDate(modified)}</span>{#if live}<strong>Being written</strong>{/if}</span>{/if}
       <span class="more">
         {#if told?.lines}<span>{count(told.lines, 'line')}</span>{/if}
         {#if size && !name.endsWith('.svg')}<span>{size.width} × {size.height}</span>{/if}
@@ -187,7 +197,7 @@
         <button class="place" title="Open this folder in the file browser" onclick={home}><FolderOpen size={15} />in {folder}</button>
       </span>
     {/snippet}
-    {#if talk !== null}<button class="button quiet talk" title="Open its conversation: {talk}" onclick={() => store.open({ at: 'conversation', projectId, sessionId, message: null })}><Talk size={18} /><span class="label">Its conversation</span></button>{/if}
+    <button class={['button quiet talk', { unknown: talk === null }]} title="Open its conversation: {talk}" onclick={() => store.open({ at: 'conversation', projectId, sessionId, message: null })}><Talk size={18} /><span class="label">Its conversation</span></button>
     {#if copy}<button class="button quiet icon" title={copy.label} aria-label={copy.label} onclick={() => copied(copy.text(), copy.done)}><Copy size={18} /></button>{/if}
     {#if file.link === null && shape !== 'secret' && !gone}
       <button class="button quiet icon" title="Save a copy" aria-label="Save a copy" onclick={() => file && void save(file.path)}><Download size={18} /></button>
@@ -241,6 +251,13 @@
 
 <style>
   @container (max-width: 900px) { .talk { width: 36px; padding: 0; } .talk .label { display: none; } }
+  /* Its name comes later, or never. Until then it is not seen, but has its room: a title that wraps would move the text. */
+  .unknown { visibility: hidden; }
+  /* One in the place of the other, so that a log which is no longer written stays where it is. */
+  .when { display: inline-grid; }
+  .when > * { grid-area: 1 / 1; }
+  .when strong { font-weight: 600; }
+  .live > span { visibility: hidden; }
   .deleted { color: var(--warn); font-weight: 600; }
   /* What a file still learns about itself, such as its lines, must not move its text: it gets the room that is left in the last row. */
   .more { flex: 1 1 0; min-width: 0; height: 1lh; margin-left: -14px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 0 14px; }
@@ -271,5 +288,6 @@
   .ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
   footer { flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px 6px; color: var(--warn); }
   footer strong { font-weight: 600; }
-  @container (max-width: 560px) { .more { display: none; } .tools { padding: 8px 10px; } .well { margin: 0 10px 10px; } .media { margin-top: 10px; } .note { padding: 6px 20px 32px; } }
+  /* Its folder has no room here, and nobody should land on it with Tab without seeing it. */
+  @container (max-width: 560px) { .place { display: none; } .tools { padding: 8px 10px; } .well { margin: 0 10px 10px; } .media { margin-top: 10px; } .note { padding: 6px 20px 32px; } }
 </style>

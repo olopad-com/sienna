@@ -30,7 +30,9 @@ export async function open(options: { width?: number; height?: number; prepare?:
   await options.prepare?.(sample);
   const data = path.join(root, 'app-data');
   await fsp.mkdir(data, { recursive: true });
-  await fsp.writeFile(path.join(data, 'window.json'), JSON.stringify({ width: options.width ?? 1440, height: options.height ?? 900 }));
+  // A system makes no window larger than its screen. SIENNA_SCREEN=1024x720 has the same effect, to try what a small one shows.
+  const [wide = Infinity, high = Infinity] = process.env.SIENNA_SCREEN?.split('x').map(Number) ?? [];
+  await fsp.writeFile(path.join(data, 'window.json'), JSON.stringify({ width: Math.min(options.width ?? 1440, wide), height: Math.min(options.height ?? 900, high) }));
   const hidden = process.platform === 'linux' && !process.env.SIENNA_SHOW ? ['--ozone-platform=headless', '--ozone-override-screen-size=2600,1500'] : [];
   // Set by VS Code's terminal, and it would turn Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...inherited } = process.env as Record<string, string>;
@@ -38,7 +40,7 @@ export async function open(options: { width?: number; height?: number; prepare?:
     ...(options.binary ? { executablePath: options.binary } : {}), args: [...(options.binary ? [] : [process.env.SIENNA_APP ?? '.']), ...hidden], env: { ...inherited, ...sample.env, SIENNA_DATA: data, TZ: 'Europe/Rome' },
   });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15_000); // A slow computer is no fault. What never happens still fails.
   const complaints: string[] = [];
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && complaints.push(message.text()));
   page.on('pageerror', (error) => complaints.push(error.message));

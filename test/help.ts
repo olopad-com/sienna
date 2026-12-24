@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,16 +43,16 @@ export async function bench(t: TestContext): Promise<Bench> {
 }
 
 /** Every path below a folder with its content, so that two moments can be compared exactly. */
-export async function snapshot(root: string): Promise<Record<string, string>> {
+export function snapshot(root: string): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const entry of await fsp.readdir(root, { recursive: true, withFileTypes: true })) {
+  for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
     const full = path.join(entry.parentPath, entry.name);
     const name = path.relative(root, full);
-    if (entry.isSymbolicLink()) result[name] = `link ${await fsp.readlink(full)}`;
+    if (entry.isSymbolicLink()) result[name] = `link ${fs.readlinkSync(full)}`;
     else if (entry.isDirectory()) result[name] = 'folder';
     // Claude Code rewrites its settings file all the time: what it says matters, not its bytes.
-    else if (entry.name === '.claude.json') result[name] = meaning(await fsp.readFile(full, 'utf8'));
-    else result[name] = `${createHash('sha256').update(await fsp.readFile(full)).digest('hex').slice(0, 16)} ${Math.round((await fsp.stat(full)).mtimeMs / 1000)}`;
+    else if (entry.name === '.claude.json') result[name] = meaning(fs.readFileSync(full, 'utf8'));
+    else result[name] = `${createHash('sha256').update(fs.readFileSync(full)).digest('hex').slice(0, 16)} ${Math.round(fs.statSync(full).mtimeMs / 1000)}`;
   }
   return result;
 }

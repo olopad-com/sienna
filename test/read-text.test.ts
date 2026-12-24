@@ -110,6 +110,8 @@ test('follows a file: more at the end, written anew, or gone', async (t) => {
   // A character that arrives in two halves is shown once it is whole.
   const wave = Buffer.from('🌊\n');
   await fsp.appendFile(file, Buffer.concat([Buffer.from('more '), wave.subarray(0, 2)]));
+  const { size, mtimeMs: modified } = await fsp.stat(file);
+  assert.deepEqual(await follow(file, known, 'look'), { state: 'there', size, modified });
   let next = await follow(file, known);
   assert.ok(next.state === 'more');
   assert.equal(next.part.text, 'more ');
@@ -124,8 +126,18 @@ test('follows a file: more at the end, written anew, or gone', async (t) => {
   await fsp.writeFile(file, 'x\n');
   assert.deepEqual(await follow(file, known), { state: 'new' }, 'shorter than before');
   known = await part(file);
+  await fsp.appendFile(file, 'y\n');
+  const look = await follow(file, known, 'look');
+  assert.ok(look.state === 'there' && look.size === 4, 'a look says how long it is and reads nothing');
   await fsp.writeFile(file, 'something else that is longer\n');
   assert.deepEqual(await follow(file, known), { state: 'new' }, 'longer, but not a continuation');
+  assert.deepEqual(await follow(file, known, 'look'), { state: 'new' });
+  known = await part(file);
+  await fsp.writeFile(file, `one ${'and the same\n'.repeat(20)}`);
+  known = await part(file);
+  await fsp.writeFile(file, `two ${'and the same\n'.repeat(21)}`);
+  assert.deepEqual(await follow(file, known), { state: 'new' }, 'longer, and changed further up');
+  await fsp.writeFile(file, 'something else that is longer\n');
   known = await part(file);
   await fsp.writeFile(file, 'something else that is longer!'.slice(0, known.size));
   await fsp.utimes(file, new Date(), new Date(Date.now() + 5000));

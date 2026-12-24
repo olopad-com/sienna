@@ -6,11 +6,15 @@ import type {
 import type { From, Known } from '../core/read-text.ts';
 import type { FileSort, Weight } from './sorts.ts';
 
+/** How many messages past the end of a part the answers to its last steps are looked for. */
+export const LOOK_AHEAD = 400;
+
 export interface Left { sorts: Record<FileSort, number>; /** The newest few. */ pictures: ScratchFile[]; images: number }
 
 /** Work on Claude Code's files. Runs in a process of its own, so the window never waits for the disk. */
 export interface ServiceApi {
-  scan(): Library;
+  /** `back`: the person has just come back to the window. */
+  scan(back?: boolean): Library;
   /** Changes that were cut off and have been put back, or not. Each is told once. */
   recovered(): Recovered[];
   /** Everything kept for one project, or for all of them. Counting scratchpad files can take seconds; without `count`, `filesTotal` is null until someone asked. */
@@ -31,7 +35,7 @@ export interface ServiceApi {
   /** A part of a text file, or null when it is not text. */
   text(ref: FileRef, from: From, encoding?: Encoding): TextPart | null;
   /** What happened to it since: asked again and again while it is on screen. */
-  follow(ref: FileRef, known: Known): Followed;
+  follow(ref: FileRef, known: Known, only?: 'look'): Followed;
   sessionFiles(projectId: string, sessionId: string): ScratchFile[];
   suggest(projectId: string): FolderSuggestion[];
   planCarry(request: CarryRequest): CarryPlan;
