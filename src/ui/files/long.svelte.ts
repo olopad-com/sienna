@@ -67,11 +67,13 @@ export class Long<R extends LongRow> {
     const { spot, first } = this.#now;
     return this.#rowOf.has(spot.used) ? spot.used : first !== undefined && this.#rowOf.has(first) ? first : (this.#stops[0] ?? '');
   });
+  /** The rows in sight and near it: from this one up to, but not with, that one. */
+  span = $derived.by(() => (this.#now.rows.length ? between(this.#tops, this.#top - MARGIN, this.#top + this.#height + STEP + MARGIN) : ([0, 0] as const)));
   /** The rows to draw, each with its place. */
   drawn = $derived.by(() => {
     const { rows } = this.#now;
     if (!rows.length) return [];
-    const [from, to] = between(this.#tops, this.#top - MARGIN, this.#top + this.#height + STEP + MARGIN);
+    const [from, to] = this.span;
     const list = rows.slice(from, to).map((row, i) => ({ row, index: from + i, top: this.#tops[from + i] ?? 0 }));
     // The row with the keyboard stays, or the keyboard would lose its place.
     const held = this.#rowOf.get(this.stop) ?? -1;

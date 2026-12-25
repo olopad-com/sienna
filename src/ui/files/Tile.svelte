@@ -14,6 +14,8 @@
   /** One picture, video, sound or PDF, as large as its frame. */
   let { file, small = false }: { file: ScratchFile; small?: boolean } = $props();
   const kind = $derived(fileKind(file));
+  // Of their own, so that the picture is not made again when something else about the file becomes known.
+  const [path, modified] = $derived([file.path, file.modified]);
   const facts = $derived(factsOf(file));
   const seconds = $derived(file.look === 'audio' ? soundOf(file)?.seconds : facts !== 'broken' ? facts?.seconds : null);
   const size = $derived(file.size ?? (facts !== 'broken' ? facts : null));
@@ -24,7 +26,7 @@
 <span class={['tile', 'k-' + kind.tone, file.look, { small }]}>
   {#if facts === 'broken'}<Glyph {kind} size={small ? 24 : 40} />
   {:else if file.look === 'image' || file.look === 'video'}
-    <img alt="" class={[facts?.behind, { long, tiny: size && size.width < 200 && size.height < 200 }]} {@attach thumb(file.path, file.modified)} />
+    <img alt="" class={[facts?.behind, { long, tiny: size && size.width < 200 && size.height < 200 }]} {@attach thumb(path, modified)} />
   {:else if file.look === 'audio'}<span class="wave"><Wave {file} /></span>
   {:else}<Pdf size={small ? 22 : 40} strokeWidth={1.5} />{/if}
   {#if !small}

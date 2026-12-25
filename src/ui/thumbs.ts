@@ -42,6 +42,9 @@ export const groundOf = (file: { path: string; modified: number }): Facts['behin
   return facts === 'broken' ? null : facts?.behind;
 };
 
+/** Whether small pictures are being made right now. */
+export const making = (): boolean => idle !== null && idle.length < WORKERS;
+
 function start(): Worker[] {
   return Array.from({ length: WORKERS }, () => {
     const worker = new Worker(new URL('./thumb-worker.ts', import.meta.url), { type: 'module' });

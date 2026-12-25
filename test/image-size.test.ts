@@ -17,7 +17,7 @@ test('reads the size of a picture from its first bytes', async (t) => {
   const sizeOf = async (content: string | Buffer): Promise<[number, number] | null> => {
     const file = path.join(folder, 'picture');
     await fsp.writeFile(file, content);
-    const size = imageSize(file);
+    const size = await imageSize(file);
     return size && [size.width, size.height];
   };
   assert.deepEqual(await sizeOf(drift(320, 200)), [320, 200]);
@@ -27,5 +27,5 @@ test('reads the size of a picture from its first bytes', async (t) => {
   assert.deepEqual(await sizeOf(Buffer.concat([Buffer.from('GIF89a'), Buffer.from([10, 0, 5, 0, 0, 0])])), [10, 5]);
   assert.deepEqual(await sizeOf(Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0'), Buffer.from([0x7f, 2, 0, 0xdf, 1, 0])])), [640, 480]);
   assert.deepEqual([await sizeOf(''), await sizeOf('not a picture at all'), await sizeOf(Buffer.from([0xff, 0xd8, 0xff]))], [null, null, null]);
-  assert.equal(imageSize(path.join(folder, 'missing.png')), null);
+  assert.equal(await imageSize(path.join(folder, 'missing.png')), null);
 });

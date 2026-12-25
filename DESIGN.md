@@ -288,7 +288,7 @@ Folders first, then files, with name, kind, size, date and the day it expires to
 Your messages lie on the wash of *About you* and carry the only coloured name; Claude's text has the page to itself. What Claude did is folded into one row in a well: how many steps, the icons of what they touched, and in Soft Danger the first line of what failed. A day, a summary and a place where you stopped Claude are single quiet lines between the messages. All your messages stand in a panel at the right, which says which one you are reading.
 
 ### Gallery
-Rows of one height that fill the width, and every picture whole. The name stands below it. A narrow picture has no room for the ending of its name and leaves it out, but a number at the end always stays: it tells one screenshot from the next.
+Rows of one height that fill the width, and every picture whole. The name stands below it. A narrow picture has no room for the ending of its name and leaves it out, but a number at the end always stays: it tells one screenshot from the next. A picture has to be opened to tell its shape, which can take long, so the gallery waits for the first window of them and for no more than half a second. The others get their shape while one looks, and what is in sight stays where it is.
 
 ### Reader
 Text lies in a well with line numbers. In a log only what matters is coloured: errors and warnings, with a mark for each in the strip at the right edge. Following is one control at the bottom, and scrolling up pauses it without moving the text; the newest lines then wait in a small well below it. What is counted is what is loaded, and in a large file the words "in this part" say so.

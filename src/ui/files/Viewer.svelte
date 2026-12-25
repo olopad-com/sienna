@@ -28,6 +28,7 @@
   import Name from './Name.svelte';
   import { keyOf, lasting, NO_PICTURE, pixels, playsElsewhere, SOUND_ONLY, UNPLAYED, UNSHOWN } from './names.ts';
   import { titleOf } from './session.svelte.ts';
+  import { sizeOf } from './sizes.svelte.ts';
   import { soundOf } from './sound.ts';
   import Wave from './Wave.svelte';
   import { fitScale, held, otherScale, zoomed, type Lie, type Size } from './zoom.ts';
@@ -98,11 +99,12 @@
     }
     const slow = setTimeout(() => shown?.file.path !== one.path && ([shown, going] = [null, 'slowly']), SLOW);
     const image = load(one);
-    image.decode().then(
-      () => {
+    const drawing = /\.svg$/i.test(one.file);
+    Promise.all([drawing ? sizeOf(one) : null, image.decode()]).then(
+      ([said]) => {
         if (mine !== turn) return;
         clearTimeout(slow);
-        const size = (/\.svg$/i.test(one.file) && one.size) || { width: image.naturalWidth, height: image.naturalHeight };
+        const size = said ?? { width: image.naturalWidth, height: image.naturalHeight };
         // Drawn again in the same size, it stays as large and where it was.
         if (shown?.file.path !== one.path || shown.size.width !== size.width || shown.size.height !== size.height) [free, gliding] = [null, false];
         [shown, going] = [{ file: one, size }, 'well'];

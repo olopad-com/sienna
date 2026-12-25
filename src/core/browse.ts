@@ -18,10 +18,13 @@ const AREA_NAMES = { output: 'Command output', results: 'Saved results' } as con
 const PICTURES = 4;
 const MOST = 6000;
 const MEDIA = new Set(['image', 'video', 'audio', 'pdf']);
+/** Node asks the disk for no more than four things at a time. */
+const AT_ONCE = 4;
 
 export class Browser {
   readonly #library: ClaudeLibrary;
-  #sizes = new Map<string, { modified: number; size: Size | null }>();
+  /** Of every picture a gallery was told of, by its path. */
+  #sizes = new Map<string, { path: string; modified: number; size?: Size | null }>();
 
   constructor(library: ClaudeLibrary) {
     this.#library = library;
@@ -46,7 +49,9 @@ export class Browser {
     const { files, counted } = await this.#under(place);
     if (what === 'media') {
       const found = files.filter((one) => MEDIA.has(one.look) && one.bytes > 0);
-      return { files: this.#library.dated(await this.#measure(found.slice(0, MOST))), total: found.length, packages: 0, sorts: countSorts(found), titles: this.#titles(found), counted };
+      const listed = found.slice(0, MOST);
+      for (const { look, path, modified } of listed) if (look === 'image' && this.#sizes.get(path)?.modified !== modified) this.#sizes.set(path, { path, modified });
+      return { files: this.#library.dated(listed), total: found.length, packages: 0, sorts: countSorts(found), titles: this.#titles(found), counted };
     }
     const words = contains.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const named = files.filter((one) => !one.bundle && (!words.length || ((name) => words.every((word) => name.includes(word)))(`${one.file} ${one.title ?? ''}`.toLowerCase())));
@@ -92,23 +97,19 @@ export class Browser {
     throw new Error('That file is no longer there.');
   }
 
-  async #measure(files: Found[]): Promise<Found[]> {
-    const sized: Found[] = [];
-    let rested = Date.now();
-    for (const one of files) {
-      if (one.look !== 'image') {
-        sized.push(one);
-        continue;
-      }
-      let known = this.#sizes.get(one.path);
-      if (known?.modified !== one.modified) this.#sizes.set(one.path, (known = { modified: one.modified, size: imageSize(one.path) }));
-      sized.push({ ...one, size: known.size });
-      if (Date.now() - rested > 25) {
-        await new Promise((resolve) => setImmediate(resolve)); // Others may be waiting for an answer.
-        rested = Date.now();
-      }
-    }
-    return sized;
+  /**
+   * How large pictures are that `below` has told of, null where that can't be said.
+   * Apart from the list, because each has to be opened: a virus scanner may look into
+   * every one first, and that makes minutes of thousands.
+   */
+  async sizes(paths: string[]): Promise<(Size | null)[]> {
+    const asked = paths.map((one) => this.#sizes.get(one));
+    const unknown = asked.filter((one) => one !== undefined && one.size === undefined).values();
+    const measure = async (): Promise<void> => {
+      for (const one of unknown) one!.size = await imageSize(one!.path);
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, measure));
+    return asked.map((one) => one?.size ?? null);
   }
 
   get #roots(): string[] {

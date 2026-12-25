@@ -6,7 +6,7 @@ import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
 import { expires } from '../../src/ui/words.ts';
-import { back, button, data, drag, files, focused, heading, nav, pads, row, search, show, slow, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
+import { back, button, counted, data, drag, files, focused, heading, nav, pads, row, search, show, slow, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -16,6 +16,13 @@ export const inTide = async (o: Opened): Promise<void> => {
   await place(o, 'Fix the spring tide drift').waitFor();
 };
 const DAY = 86_400_000;
+/** One folder with 480 pictures of five shapes. */
+const lots = async (sample: Opened['sample']): Promise<void> => {
+  const folder = path.join(await pads({ sample }, 'tide-clock'), 'lots');
+  await fsp.mkdir(folder);
+  const kinds = [[320, 200], [96, 200], [200, 200], [560, 200], [150, 200]].map(([width, height]) => drift(width, height));
+  await Promise.all(Array.from({ length: 480 }, (_, i) => fsp.writeFile(path.join(folder, `${String(i).padStart(3, '0')}.png`), kinds[(i * 7 + Math.floor(i / 11)) % kinds.length]!)));
+};
 const FOUR = ['one.txt', 'two.txt', 'three.txt', 'four.txt'];
 const line = (i: number): string => `2026-03-14 16:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} ${i % 100 === 50 ? 'ERROR' : 'INFO '} display: line ${i} drawn${i === 1234 ? ' needle' : ''}\n`;
 export const lines = (from: number, n: number): string => Array.from({ length: n }, (_, i) => line(from + i)).join('');
@@ -171,6 +178,101 @@ export const fileScenarios: Scenario[] = [
     await fsp.mkdir(path.join(pad, 'deep', 'er'), { recursive: true });
     await fsp.writeFile(path.join(pad, 'deep', 'er', 'far.txt'), 'far');
   } }],
+  ['a gallery shows its pictures before all of them are measured, and nobody sees one move', async (o) => {
+    const asked = await counted(o);
+    // Every answer takes as long as with a virus scanner that looks into each picture.
+    await slow(o, 300, 'sizes');
+    await inTide(o);
+    await row(o, 'lots').click();
+    await place(o, 'lots').waitFor();
+    await o.page.evaluate(() => {
+      const page = globalThis as { moves?: string[] };
+      page.moves = [];
+      let [scrolled, before] = [-1, new Map<string, readonly number[]>()];
+      setInterval(() => {
+        const box = document.querySelector('section[aria-label="Files"] .scroll');
+        const { top = 0, bottom = 0 } = box?.getBoundingClientRect() ?? {};
+        const now = new Map([...box?.querySelectorAll<HTMLElement>('[data-row]') ?? []].flatMap((one) => ((at) => (at.bottom > top && at.top < bottom ? [[one.dataset.row!, [at.left, at.top, at.width]] as const] : []))(one.getBoundingClientRect())));
+        if (box?.scrollTop === scrolled && [...now].some(([name, at]) => before.get(name)?.some((was, i) => Math.abs(was - at[i]!) > 1))) page.moves!.push([...now.keys()][0]!);
+        [scrolled, before] = [box?.scrollTop ?? -1, now];
+      }, 16);
+    });
+    const moves = (): Promise<string[]> => o.page.evaluate(() => (globalThis as { moves?: string[] }).moves!.splice(0));
+    const began = Date.now();
+    await show(o, 'Gallery').click();
+    const shown = files(o).locator('.frame img');
+    await until('the first pictures', () => shown.evaluateAll((all: HTMLImageElement[]) => all.some((one) => one.naturalWidth > 0)));
+    const [first, answers] = [Date.now() - began, await asked('sizes')];
+    assert.ok(answers <= 2, `${answers} answers were waited for, ${first} ms`);
+    const rest = async (): Promise<void> => {
+      for (let [was, now] = [-1, 0]; was !== now; ) {
+        [was] = [now];
+        await o.page.waitForTimeout(700);
+        now = await asked('sizes');
+      }
+    };
+    await rest();
+    const all = await asked('sizes');
+    assert.ok(all > 5, `the others are measured after that, in ${all} goes`);
+    assert.deepEqual(await moves(), [], 'while the others are measured');
+    // Each is as wide as it should be for its height, wherever one looks.
+    const box = files(o).locator('.scroll');
+    const wrong = (): Promise<string[]> => box.evaluate((box) => [...box.querySelectorAll('[data-row]')].flatMap((one) => {
+      const [image, { width, height }] = [one.querySelector('img'), one.querySelector('.frame')!.getBoundingClientRect()];
+      const ratio = image && image.naturalWidth / image.naturalHeight;
+      return ratio && Math.abs(Math.min(3.4, Math.max(0.46, ratio)) - width / height) > 0.05 ? [`${one.getAttribute('data-row')}: ${ratio} in ${width} by ${height}`] : [];
+    }));
+    for (const part of [0, 0.4, 1]) {
+      await box.evaluate((box, part) => box.scrollTo(0, part * box.scrollHeight), part);
+      await until('the pictures there', () => box.evaluate((box) => {
+        const { top, bottom } = box.getBoundingClientRect();
+        const all = [...box.querySelectorAll('img')].filter((one) => one.getBoundingClientRect().bottom > top && one.getBoundingClientRect().top < bottom);
+        return all.length > 0 && all.every((one) => one.naturalWidth > 0);
+      }));
+      assert.deepEqual(await wrong(), []);
+    }
+    assert.equal(await asked('sizes'), all, 'each is measured once');
+  }, { prepare: lots }],
+  ['far down a gallery that is not measured yet, what is there falls into place without running away', async (o) => {
+    const asked = await counted(o);
+    await inTide(o);
+    await row(o, 'lots').click();
+    await place(o, 'lots').waitFor();
+    await slow(o, 250, 'sizes');
+    await show(o, 'Gallery').click();
+    const box = files(o).locator('.scroll');
+    await box.locator('[data-row]').first().waitFor();
+    await box.evaluate((box) => box.scrollTo(0, box.scrollHeight * 0.7));
+    const inSight = (): Promise<string> => box.evaluate((box) => {
+      const { top, bottom } = box.getBoundingClientRect();
+      return JSON.stringify([...box.querySelectorAll<HTMLElement>('[data-row]')].map((one) => [one.dataset.row, one.getBoundingClientRect()] as const).filter(([, at]) => at.bottom > top && at.top < bottom).map(([name, at]) => [name, Math.round(at.left), Math.round(at.top - top), Math.round(at.width)]));
+    });
+    await o.page.waitForTimeout(100);
+    const looks = new Set([await inSight()]);
+    for (let [was, now, same] = [-1, 0, 0]; same < 20; same = was === now ? same + 1 : 0) {
+      was = now;
+      await o.page.waitForTimeout(35);
+      looks.add(await inSight());
+      now = await asked('sizes');
+    }
+    // Once when they are measured themselves, and once when all above them are.
+    assert.ok(looks.size <= 3, `${looks.size} looks`);
+    const all = [...looks].map((one) => JSON.parse(one) as [name: string, left: number, top: number][]);
+    const [name, , top] = all[0]![0]!;
+    for (const one of all) assert.ok(one.some((it) => it[0] === name && Math.abs(it[2] - top) < 2), `at the top stays what was there: ${name}, ${top}; ${JSON.stringify(one.slice(0, 8))}`);
+  }, { prepare: lots }],
+  ['a drawing opens in the size it says it has, also before the gallery has measured it', async (o) => {
+    await slow(o, 1200, 'sizes');
+    await inTide(o);
+    await show(o, 'Gallery').click();
+    await tile(o, 'tall.svg').click();
+    const picture = o.page.getByRole('dialog').locator('img.picture');
+    await picture.waitFor();
+    assert.equal(await picture.evaluate((one: HTMLElement) => `${one.style.width} ${one.style.height}`), '700px 1400px');
+    await o.page.keyboard.press('Escape');
+    // It came later than the gallery waits, and is in the right shape there all the same.
+    await until('its shape', async () => ((at) => !!at && Math.abs(at.width / at.height - 0.5) < 0.02)(await tile(o, 'tall.svg').locator('.frame').boundingBox()));
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'tall.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 1400"><circle cx="350" cy="700" r="300" fill="#d97757"/></svg>') }],
   ['a picture that is closed before it could be shown leaves nothing behind', async (o) => {
     await inTide(o);
     await show(o, 'Gallery').click();

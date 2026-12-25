@@ -1,5 +1,5 @@
 /** How large a picture is, from its first bytes, so that a gallery can be laid out before anything is loaded. */
-import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 
 export interface Size {
   width: number;
@@ -8,17 +8,17 @@ export interface Size {
 
 const HEAD = 64 << 10;
 
-export function imageSize(file: string): Size | null {
-  let handle: number | null = null;
+export async function imageSize(file: string): Promise<Size | null> {
+  let handle: fsp.FileHandle | null = null;
   try {
-    handle = fs.openSync(file, 'r');
-    const head = Buffer.alloc(HEAD);
-    const found = sizeIn(head.subarray(0, fs.readSync(handle, head, 0, HEAD, 0)));
+    handle = await fsp.open(file);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD), 0, HEAD, 0);
+    const found = sizeIn(buffer.subarray(0, bytesRead));
     return found && found.width > 0 && found.height > 0 ? found : null;
   } catch {
     return null; // Cut short, or gone.
   } finally {
-    if (handle !== null) fs.closeSync(handle);
+    await handle?.close();
   }
 }
 

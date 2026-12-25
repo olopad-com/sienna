@@ -69,7 +69,7 @@ export const UNPLAYED = 'It may be damaged, not all there yet, or of a kind that
 export const [SOUND_ONLY, NO_PICTURE] = ['Only its sound can be played here', 'It has no picture, or one of a kind that needs another program.'];
 
 const sameFile = (a: ScratchFile, b: ScratchFile): boolean =>
-  a.path === b.path && a.modified === b.modified && a.bytes === b.bytes && a.title === b.title && a.link === b.link && a.goes === b.goes && a.size?.width === b.size?.width && a.size?.height === b.size?.height;
+  a.path === b.path && a.modified === b.modified && a.bytes === b.bytes && a.title === b.title && a.link === b.link && a.goes === b.goes;
 export const sameFiles = (a: ScratchFile[], b: ScratchFile[]): boolean => a.length === b.length && a.every((one, i) => sameFile(one, b[i]!));
 export const sameTitles = (a: Record<string, string>, b: Record<string, string>): boolean => JSON.stringify(a) === JSON.stringify(b);
 export const sameFolder = (a: Folder, b: Folder): boolean =>

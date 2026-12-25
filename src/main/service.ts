@@ -144,6 +144,7 @@ const api: Service = {
   asks: (projectId, sessionId) => library.asks(projectId, sessionId),
   folder: (place) => browser.folder(place),
   below: (...args) => browser.below(...args),
+  sizes: (paths) => browser.sizes(paths),
   weights: (place) => browser.weights(place),
   file: async (ref) => browser.file(ref),
   async text(ref, from, encoding) {

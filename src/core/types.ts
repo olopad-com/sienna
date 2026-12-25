@@ -100,7 +100,7 @@ export interface ScratchFile extends FileRef {
   bundle: { files: number } | null;
   /** Where a link leads that Sienna does not follow, because it leaves Claude Code's folders. */
   link: string | null;
-  /** In pixels, for the pictures of a gallery. */
+  /** In pixels, for the pictures of a gallery, once it has them measured; null when that can't be done. */
   size?: { width: number; height: number } | null;
 }
 

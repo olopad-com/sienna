@@ -3,7 +3,7 @@
   import FolderTree from '@lucide/svelte/icons/folder-tree';
   import Images from '@lucide/svelte/icons/images';
   import ImageSmall from '@lucide/svelte/icons/image';
-  import type { Folder, Place, ScratchFile } from '../../core/types.ts';
+  import type { Below, Folder, Place, ScratchFile } from '../../core/types.ts';
   import { count } from '../../shared/format.ts';
   import { service } from '../api.svelte.ts';
   import { fileKind, folderKind, type Kind } from '../kinds.ts';
@@ -18,6 +18,7 @@
   import { captionOf, exactly, keyOf, sameFiles, sameTitles, typeOf } from './names.ts';
   import Nothing from './Nothing.svelte';
   import { LARGEST, session, SMALLEST, type Pick } from './session.svelte.ts';
+  import { measureFirst, Sizes } from './sizes.svelte.ts';
   import Tile from './Tile.svelte';
 
   let { folder, beside }: { folder: Folder; beside: boolean } = $props();
@@ -29,7 +30,12 @@
   const LOOKS = [{ look: 'image', word: 'Pictures' }, { look: 'video', word: 'Video' }, { look: 'audio', word: 'Sound' }, { look: 'pdf', word: 'PDF' }] as const;
   const kindOf = (look: ScratchFile['look']): Kind => fileKind({ file: '', area: 'scratchpad', look, bundle: null, link: null });
 
-  interface Group extends LongRow {
+  interface Lying extends LongRow {
+    /** The place of its first picture among all, and that of the first one in its group. */
+    at: number;
+    start: number;
+  }
+  interface Group extends Lying {
     place: Place;
     kind: Kind;
     name: string;
@@ -37,7 +43,7 @@
     modified: number;
     files: number;
   }
-  interface Row extends LongRow {
+  interface Row extends Lying {
     tiles: { file: ScratchFile; width: number; x: number }[];
     tall: number;
   }
@@ -46,18 +52,27 @@
   const { place } = $derived(folder);
   const id = $derived(keyOf(place));
   const counted = $derived(folder.counted);
-  const live = new Live(() => (void counted, { key: `media ${id}`, every: 6000, get: () => service.below(JSON.parse(id), 'media') }), (a, b) => a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
-  const all = $derived(live.value?.files ?? []);
+  const live = new Live(() => (void counted, { key: `media ${id}`, every: 6000, get: () => look(JSON.parse(id)) }), (a, b) => a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
+  const sizes: Sizes = new Sizes(() => {
+    const [first, end] = long.span;
+    return { files, from: rows[first]?.at ?? 0, to: rows[end]?.at ?? files.length, group: rows[first]?.start ?? 0 };
+  });
+  const all = $derived(sizes.of(live.value?.files ?? []));
   const looks = $derived(Map.groupBy(all, (one) => one.look));
   const pick = $derived(session.pick !== 'all' && looks.has(session.pick) ? session.pick : 'all');
   const chips = $derived<Chip<Pick>[]>([{ id: 'all', word: 'All', icon: Images, files: all.length }, ...LOOKS.flatMap(({ look, word }) => ((files) => (files ? [{ ...kindOf(look), id: look, word, files }] : []))(looks.get(look)?.length))]);
 
   /** By conversation, or by folder inside of one; the newest first. */
-  const groups = $derived.by(() => {
-    const files = pick === 'all' ? all : (looks.get(pick) ?? []);
-    const homeOf = (file: ScratchFile): Place => (place.sessionId === null ? { projectId: file.projectId, sessionId: file.sessionId, area: 'scratchpad', folder: '' } : placeOf(file));
+  function grouped(files: ScratchFile[], { sessionId }: Place): { key: string; place: Place; files: ScratchFile[] }[] {
+    const homeOf = (file: ScratchFile): Place => (sessionId === null ? { projectId: file.projectId, sessionId: file.sessionId, area: 'scratchpad', folder: '' } : placeOf(file));
     return [...Map.groupBy(files, (one) => keyOf(homeOf(one)))].map(([key, files]) => ({ key, place: homeOf(files[0]!), files }));
-  });
+  }
+  const groups = $derived(grouped(pick === 'all' ? all : (looks.get(pick) ?? []), place));
+  async function look(at: Place): Promise<Below> {
+    const below = await service.below(at, 'media');
+    await measureFirst(grouped(below.files, at).flatMap((one) => one.files));
+    return below;
+  }
   /** In the order they are seen, which is also the order of the viewer. */
   const files = $derived(groups.flatMap((one) => one.files));
   function nameOf(at: Place): string {
@@ -68,9 +83,11 @@
     return [area, ...inner.split('/')].filter(Boolean).join(' / ') || (folder.trail.at(-1)?.name ?? '');
   }
 
-  const ratioOf = (file: ScratchFile): number => {
+  /** `like`: the picture before it, for one that is not measured yet. Those in one folder are often alike. */
+  const ratioOf = (file: ScratchFile, like: number): number => {
     if (file.look === 'audio') return 1.7;
     if (file.look === 'pdf') return 0.77;
+    if (file.look === 'image' && file.size === undefined) return like;
     const facts = file.size ?? factsOf(file);
     return facts && facts !== 'broken' ? Math.min(WIDEST, Math.max(NARROWEST, facts.width / facts.height)) : 1.6;
   };
@@ -78,12 +95,14 @@
   const rows = $derived.by(() => {
     const list: Any[] = [];
     const plain = groups.length === 1 && groups[0]?.key === id;
+    let start = 0;
     for (const { key, place: at, files } of groups) {
       if (!plain) {
         const type = typeOf(at);
-        list.push({ key: `group ${key}`, stops: [], height: list.length ? 56 : 44, place: at, kind: folderKind(type === 'top' ? 'folder' : type), name: nameOf(at), project: place.projectId === null ? store.name(at.projectId ?? '') : '', modified: files[0]!.modified, files: files.length });
+        list.push({ key: `group ${key}`, at: start, start, stops: [], height: list.length ? 56 : 44, place: at, kind: folderKind(type === 'top' ? 'folder' : type), name: nameOf(at), project: place.projectId === null ? store.name(at.projectId ?? '') : '', modified: files[0]!.modified, files: files.length });
       }
-      for (const line of justify(files.map(ratioOf), long.width, height, GAP)) {
+      let like = 1.6;
+      for (const line of justify(files.map((one) => (like = ratioOf(one, like))), long.width, height, GAP)) {
         let x = 0;
         const tiles = files.slice(line.from, line.to).map((file, i) => {
           const width = line.widths[i] ?? 0;
@@ -91,8 +110,9 @@
           x += width + GAP;
           return tile;
         });
-        list.push({ key: `row ${tiles[0]!.file.path}`, stops: tiles.map((one) => one.file.path), height: line.height + CAPTION, tiles, tall: line.height });
+        list.push({ key: `row ${tiles[0]!.file.path}`, at: start + line.from, start, stops: tiles.map((one) => one.file.path), height: line.height + CAPTION, tiles, tall: line.height });
       }
+      start += files.length;
     }
     return list;
   });

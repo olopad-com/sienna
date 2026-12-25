@@ -31,6 +31,8 @@ export interface ServiceApi {
   folder(place: Place): Folder;
   /** The files below a place, newest first. The filter is for `all`. */
   below(place: Place, what: 'media' | 'all', filter?: FileFilter): Below;
+  /** How large pictures are that `below` has told of, in the same order. Each has to be opened for it, which can take long. */
+  sizes(paths: string[]): ({ width: number; height: number } | null)[];
   /** What fills a place, by sort, the heaviest first. */
   weights(place: Place): Weight[];
   file(ref: FileRef): ScratchFile;

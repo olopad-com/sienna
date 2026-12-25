@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Browser, mayRead } from '../src/core/browse.ts';
 import { allowed, folderName, shortScratchpadName } from '../src/core/paths.ts';
-import type { Place } from '../src/core/types.ts';
+import type { Place, ScratchFile } from '../src/core/types.ts';
 import { sortOf } from '../src/shared/sorts.ts';
 import { bench, type Bench } from './help.ts';
 
@@ -74,10 +74,29 @@ test('gathers pictures and sounds below a place', async (t) => {
   assert.ok(!project.includes('moorings-1962.svg') && project.includes('frames/hour-06.svg') && !project.some((one) => /csv|md/.test(one)));
   assert.ok((await names({ ...at, folder: 'frames' })).every((one) => one.startsWith('frames/')));
   const png = (await browser.below(at, 'media')).files.find((one) => one.file === 'drift-by-hour.png');
-  assert.deepEqual(png?.size, { width: 1280, height: 720 });
+  assert.deepEqual(await browser.sizes([png!.path, path.join(b.root, 'elsewhere.png')]), [{ width: 1280, height: 720 }, null]);
   const everything = await browser.below(at, 'all');
   assert.ok(everything.files.some((one) => one.area === 'output') && everything.files.some((one) => one.area === 'results'));
   assert.deepEqual(everything.files.map((one) => one.modified), everything.files.map((one) => one.modified).sort((x, y) => y - x));
+});
+
+test('lists pictures without opening one, and measures only those it is asked for', async (t) => {
+  const b = await bench(t);
+  const { browser, at } = await setUp(b);
+  const opened: string[] = [];
+  const [now, later] = [fs.openSync, fsp.open];
+  t.mock.method(fs, 'openSync', (...args: Parameters<typeof now>) => (opened.push(path.basename(String(args[0]))), now(...args)));
+  t.mock.method(fsp, 'open', (...args: Parameters<typeof later>) => (opened.push(path.basename(String(args[0]))), later(...args)));
+  const { files } = await browser.below({ ...at, projectId: null, sessionId: null }, 'media');
+  const pictures = files.filter((one) => one.look === 'image');
+  assert.ok(pictures.length > 4);
+  assert.deepEqual(opened, [], 'a virus scanner may look into each one that is opened');
+  const [one, two] = pictures as [ScratchFile, ScratchFile];
+  assert.ok((await browser.sizes([one.path, two.path])).every((size) => size && size.width > 0));
+  assert.deepEqual(opened.toSorted(), [one, two].map(({ file }) => path.basename(file)).toSorted());
+  await browser.sizes([two.path]);
+  await browser.below(at, 'media');
+  assert.equal(opened.length, 2, 'each of them once');
 });
 
 test('says what the conversations behind the files are called, and only of those that are there', async (t) => {
