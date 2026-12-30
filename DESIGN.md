@@ -281,6 +281,11 @@ Whatever is open begins with a band in the wash of its kind: icon, title, the ki
 ### Navigation
 36px rows in Soft Ink with an icon and the count on the right in Muted Ink. The current one is Raised with Ink in 600 and its icon in Sienna. A project's folder icon changes when the folder is missing or its memory is shared, and a green dot says it is open in Claude Code now.
 
+### What is still being counted
+A number is right or not there. As long as part of it is unknown, a small bar that breathes takes its place, as wide as a short number, and a screen reader hears "counting". The names of files are counted first, which gives every number within a moment; sizes, pictures and dates follow, each with a bar of its own where it will stand. Beside the search field stands what is being done, in words and with how much there is: "counting files, 5 of 32 projects", "looking at 31,796 files", "reading conversations, 12 of 90".
+
+Everything on screen follows the disk by itself within a few seconds. The sign of two arrows at the top reads everything again for whoever wants to be sure, as F5 and Ctrl+R do. It turns as long as anything is being read, also when nobody pressed it, and shows a green check mark for a moment when that is done.
+
 ### File browser
 Folders first, then files, with name, kind, size, date and the day it expires to sort by. By that day, what goes next is on top, folder or file, and for the rest of the day the order stays, for whoever goes through it, although every look at a file moves its date. The day is always "from", never "on", and what sets it stands at the foot of the list. In a small window, the column the list is sorted by is the last to go. Folders, gallery and latest are three ways to look at the same place. A number of files means the same everywhere: a folder of downloaded packages counts for all that are in it, links count nowhere, and a list that leaves files out says how many. A file that is being written says so, and offers to follow it. A name that has no room loses its middle, because its ending says what it is; the title of a conversation, or of a command's output, is a sentence and loses its end.
 
@@ -319,6 +324,7 @@ Windows can replace every colour with a few of its own, and then planes and fill
 - **Don't** give projects colours. Their number has no end, and ten more hues would end the language.
 - **Don't** use Sienna for a heading, for an icon at rest or for anything's kind.
 - **Don't** use red for anything but deletion and failure.
-- **Don't** let anything move by itself but the dot of a log that is being followed.
+- **Don't** let anything move by itself but the dot of a log that is being followed, and what stands for something that is still being read.
+- **Don't** show a part of a sum as if it were all of it.
 - **Don't** set text under 14px, or labels in capitals.
 - **Don't** close a dialog because a drag that began inside it ended outside.

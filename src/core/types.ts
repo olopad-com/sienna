@@ -123,6 +123,7 @@ export interface FolderRow {
   /** Null while nobody has counted yet. */
   files: number | null;
   bytes: number | null;
+  /** While nobody has counted, when it was last used. */
   modified: number;
   /** From when on the first file in it can be deleted by itself. */
   goes: number | null;
@@ -140,7 +141,7 @@ export interface Folder {
   path: string | null;
   folders: FolderRow[];
   files: ScratchFile[];
-  /** False while scratchpads are still being counted. */
+  /** False as long as the disk was not asked about each file. How many there are is known before that, but not how large they are. */
   counted: boolean;
 }
 
@@ -161,7 +162,6 @@ export interface Below {
   sorts: Record<FileSort, number>;
   /** What their conversations are called, by session. One that is gone is not in it. */
   titles: Record<string, string>;
-  counted: boolean;
 }
 
 export type Encoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1252';

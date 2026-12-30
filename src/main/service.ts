@@ -1,4 +1,5 @@
 /** The process that reads and changes Claude Code's files. */
+import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { backup, backupSizes, previewRestore, restore } from '../core/backup.ts';
@@ -14,8 +15,8 @@ import { Search } from '../core/search.ts';
 import { listChanges, recover, undoChange } from '../core/undo.ts';
 import { toMarkdown } from '../core/transcript.ts';
 import type { Progress, Recovered } from '../core/types.ts';
-import type { Answer, Events, Left, Service } from '../shared/api.ts';
-import { countFiles, countSorts, measure, type Measured } from '../shared/sorts.ts';
+import type { Answer, Events, Left, Marked, Service } from '../shared/api.ts';
+import { countFiles, countSorts, type Measured } from '../shared/sorts.ts';
 
 const MOST_FILES = 3000;
 /** The list of everything shows no more of one kind. */
@@ -84,11 +85,16 @@ const prepare = (aloud = true): Promise<void> => {
     }));
 };
 
-/** How much every project has, as far as it is counted. `open`: the one that is looked at. */
-const measureAll = async (open?: string): Promise<Record<string, Measured>> => {
+/** How much every project has, as far as it is counted. `open`: the one that is looked at. `every`: all of them are. */
+const measureAll = async (open?: string, every = false): Promise<Record<string, Measured>> => {
   const found: Record<string, Measured> = {};
-  for (const { id, files } of library.projects) if (files !== null) found[id] = measure([...library.filesNow(id), ...(await library.beside(id, id !== open))]);
+  for (const { id, files } of library.projects) if (files !== null) found[id] = await library.measured(id, !every && id !== open);
   return found;
+};
+
+const ifNew = <T extends object>(answer: T, mark: string | undefined): Marked<T> | null => {
+  const now = createHash('sha1').update(JSON.stringify(answer)).digest('base64');
+  return now === mark ? null : { ...answer, mark: now };
 };
 
 const api: Service = {
@@ -104,7 +110,7 @@ const api: Service = {
   async browse(projectId, count = false) {
     const ids = projectId === undefined ? library.projects.map((one) => one.id) : [projectId];
     if (count) {
-      for (const id of ids) await library.files(id);
+      for (const id of ids) await library.files(id, { among: id !== projectId });
       // The few lines that came since are read at once, for this answer. A whole conversation takes longer, and is told of when it is read.
       const whole = library.unread().some((one) => one.prompts === null);
       const read = prepare(whole);
@@ -112,23 +118,24 @@ const api: Service = {
     }
     const mine = async (id: string): Promise<Found[]> => [...library.filesNow(id), ...(await library.beside(id, id !== projectId))];
     const measured = await measureAll(projectId);
-    const files = (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified);
     const counted = ids.every((id) => library.project(id).files !== null);
+    const files = counted ? (await Promise.all(ids.map(mine))).flat().sort((a, b) => b.modified - a.modified) : [];
     const pictures = files.filter(isPicture);
     // The few files that say when the first one goes, and where they are.
-    const few = projectId === undefined ? [] : [...library.firstToGo(projectId), ...(await library.beside(projectId))];
+    const few = projectId === undefined || !counted ? [] : [...library.firstToGo(projectId), ...(await library.beside(projectId))];
     const goesOf = library.goesOf();
     const going = new Set(few.length ? library.conversations().filter((one) => one.goes !== null).map((one) => one.sessionId) : []);
     return {
       // A project's own list of notes comes first; thirty of them in a row would hide everything else.
       notes: library.notes(projectId).toSorted((a, b) => (Number(b.type === 'index') - Number(a.type === 'index')) * (projectId === undefined ? -1 : 1) || b.modified - a.modified),
-      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), filesTotal: counted ? countFiles(files) : null, sorts: countSorts(files), projects: [...library.projects], measured,
+      conversations: library.conversations(projectId), files: library.dated(files.filter((one) => !one.bundle).slice(0, FEW)), pictures: library.dated(pictures.slice(0, MOST_FILES)), images: pictures.length, left: leftBehind(files), counted, projects: [...library.projects], measured,
       goes: library.firstOf(few, goesOf), goWith: { talk: few.some((one) => going.has(one.sessionId)), alone: few.some((one) => one.area === 'results' && goesOf(one) !== null) }, temp: library.at.tempRoots.filter((root) => few.some((one) => isInside(one.path, root))),
     };
   },
-  async measured(projectId) {
-    for (const { id } of library.projects) await library.files(id);
-    return measureAll(projectId);
+  tally: (projectId) => library.measured(projectId, true),
+  async measured(projectId, every = false) {
+    for (const { id } of library.projects) await library.files(id, { among: id !== projectId, every });
+    return measureAll(projectId, every);
   },
   search(text, projectId) {
     void prepare();
@@ -143,7 +150,10 @@ const api: Service = {
   transcript: (...args) => library.transcript(...args),
   asks: (projectId, sessionId) => library.asks(projectId, sessionId),
   folder: (place) => browser.folder(place),
-  below: (...args) => browser.below(...args),
+  async below(place, what, filter, mark, sight = []) {
+    library.watch(sight);
+    return ifNew(await browser.below(place, what, filter), mark);
+  },
   sizes: (paths) => browser.sizes(paths),
   weights: (place) => browser.weights(place),
   file: async (ref) => browser.file(ref),
@@ -160,9 +170,9 @@ const api: Service = {
     }
     return mayRead(file) ? follow(file.path, known, only) : { state: 'new' };
   },
-  async sessionFiles(projectId, sessionId) {
+  async sessionFiles(projectId, sessionId, mark) {
     const files = await library.filesOf(projectId, sessionId);
-    return { files: library.dated(files), all: countFiles([...files, ...(await library.besideOf(projectId, sessionId))]) };
+    return ifNew({ files: library.dated(files), all: countFiles([...files, ...(await library.besideOf(projectId, sessionId))]) }, mark);
   },
   suggest: (projectId) => library.suggest(projectId),
   planCarry: (request) => planCarry(library, request),

@@ -152,8 +152,9 @@
           {#if !beside}<div class="kind" role="cell" title={row.word}><span class="tone">{row.word}</span> <span class="detail one-line">{detail(row)}</span></div>{/if}
           <div class="size" role="cell">{#if row.bytes !== null && row.inner?.files !== 0}{formatBytes(row.bytes)}{:else if row.inner && !folder.counted}<span class="wait"></span>{/if}</div>
           {#if !beside}
-            <div class="changed" role="cell" title={fullDate(row.modified)}>
-              {#if row.live}<span class="live"><span class="dot beats"></span>{row.live}</span>{#if row.file}<button class="button follow" tabindex="-1" onclick={() => choose(row)}><ArrowDownToLine size={16} />Follow</button>{/if}
+            <div class="changed" role="cell" title={upper && !folder.counted ? undefined : fullDate(row.modified)}>
+              {#if upper && !folder.counted}<span class="wait"></span>
+              {:else if row.live}<span class="live"><span class="dot beats"></span>{row.live}</span>{#if row.file}<button class="button follow" tabindex="-1" onclick={() => choose(row)}><ArrowDownToLine size={16} />Follow</button>{/if}
               {:else}<span class="long">{exactly(row.modified)}</span><span class="short">{when(row.modified)}</span>{/if}
             </div>
             <div class={['expires', { soon: isSoon(row.goes, now) }]} role="cell" title={until(row)}>{#if row.goes !== null}{expires(row.goes, now)}{:else if row.inner && !folder.counted}<span class="wait"></span>{/if}</div>
@@ -210,7 +211,7 @@
   .expires { white-space: nowrap; font-size: 14px; }
   .expires::first-letter { text-transform: uppercase; }
   .soon { color: var(--warn); font-weight: 600; }
-  .wait { display: inline-block; width: 52px; height: 12px; border-radius: 4px; }
+  .wait { display: inline-block; width: 52px; height: 12px; border-radius: 4px; background: var(--hover); }
   .changed { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 14px; }
   .changed .live { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .follow { position: relative; min-height: 32px; margin-left: auto; padding: 0 12px 0 10px; font-size: 14px; }

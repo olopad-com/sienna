@@ -38,16 +38,27 @@ export const countFiles = (files: { bundle: { files: number } | null }[]): numbe
 
 export interface Measured {
   files: number;
-  bytes: number;
+  /** Null while only their names were counted. */
+  bytes: number | null;
+  sorts: Record<FileSort, number>;
+  /** When the newest of them was written. With the numbers above, it tells whether anything is new. */
+  newest: number;
 }
-export const measure = (files: { bytes: number; bundle: { files: number } | null }[]): Measured => ({ files: countFiles(files), bytes: files.reduce((sum, one) => sum + one.bytes, 0) });
-
 /** How many files of each sort there are. Folders of packages are no files. */
 export function countSorts(files: { file: string; area: Area; look: FileLook; bundle: unknown }[]): Record<FileSort, number> {
   const sorts: Record<FileSort, number> = { media: 0, code: 0, log: 0, data: 0, document: 0, other: 0 };
   for (const one of files) if (!one.bundle) sorts[sortOf(one)]++;
   return sorts;
 }
+export const measure = (files: { file: string; area: Area; look: FileLook; bytes: number; modified: number; bundle: { files: number } | null }[]): Measured => ({
+  files: countFiles(files), bytes: files.reduce((sum, one) => sum + one.bytes, 0), sorts: countSorts(files), newest: files.reduce((last, one) => Math.max(last, one.modified), 0),
+});
+export const NOTHING: Measured = measure([]);
+/** Both together. */
+export const added = (a: Measured, b: Measured): Measured => ({
+  files: a.files + b.files, bytes: a.bytes === null || b.bytes === null ? null : a.bytes + b.bytes, newest: Math.max(a.newest, b.newest),
+  sorts: Object.fromEntries(SORTS.map((sort) => [sort, a.sorts[sort] + b.sorts[sort]])) as Record<FileSort, number>,
+});
 
 export const extensionOf = (file: string): string => {
   const name = file.slice(file.lastIndexOf('/') + 1).toLowerCase();

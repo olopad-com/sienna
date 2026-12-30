@@ -71,7 +71,6 @@ export const [SOUND_ONLY, NO_PICTURE] = ['Only its sound can be played here', 'I
 const sameFile = (a: ScratchFile, b: ScratchFile): boolean =>
   a.path === b.path && a.modified === b.modified && a.bytes === b.bytes && a.title === b.title && a.link === b.link && a.goes === b.goes;
 export const sameFiles = (a: ScratchFile[], b: ScratchFile[]): boolean => a.length === b.length && a.every((one, i) => sameFile(one, b[i]!));
-export const sameTitles = (a: Record<string, string>, b: Record<string, string>): boolean => JSON.stringify(a) === JSON.stringify(b);
 export const sameFolder = (a: Folder, b: Folder): boolean =>
   a.counted === b.counted && a.path === b.path && sameFiles(a.files, b.files) && JSON.stringify([a.trail, a.folders]) === JSON.stringify([b.trail, b.folders]);
 

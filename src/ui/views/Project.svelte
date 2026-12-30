@@ -24,7 +24,7 @@
   const suggestion = $derived(lost && project?.conversations ? service.suggest(projectId).then((list) => list[0]) : null);
   /** All its files, as the menu and the file browser count them: also what commands printed, and what is in packages. */
   const all = $derived(store.measured[projectId] ?? null);
-  const size = $derived(all && `${all.files} ${all.bytes}`);
+  const size = $derived(all && `${all.files} ${all.bytes} ${all.newest}`);
   let kept = $state.raw<Awaited<ReturnType<typeof service.browse>> | null>(null);
   $effect(() => {
     // Sorts and pictures go on together with the number above them, also during a search.
@@ -35,8 +35,10 @@
   });
   const running = $derived(project?.running.length ? 'Open in Claude Code now' : '');
   const types = $derived(NOTE_TYPES.map((type) => ({ type, kind: noteKind(type), total: kept?.notes.filter((one) => one.type === type).length ?? 0 })).filter((one) => one.total));
-  const sorts = $derived(SORTS.map((sort) => ({ sort, kind: SORT_KINDS[sort], total: kept?.sorts[sort] ?? 0 })).filter((one) => one.total));
+  const sorts = $derived(SORTS.map((sort) => ({ sort, kind: SORT_KINDS[sort], total: all?.sorts[sort] ?? 0 })).filter((one) => one.total));
   const pictures = $derived((kept?.pictures ?? []).filter((one) => factsOf(one) !== 'broken'));
+  /** Where its files are is known once each was asked about. */
+  const its = $derived(kept?.counted && all?.files ? kept : null);
   const place = $derived({ ...TOP, projectId });
   function notes(type: string | null = null): void {
     store.within(projectId);
@@ -56,8 +58,8 @@
     if (!library) return { talks: '', files: '' };
     const { days, desktop, by, paused } = library.expiry;
     // Where its files are, or the next ones will be.
-    const temp = library.expiry.temp.filter(({ root }, i) => (kept?.filesTotal ? kept.temp.includes(root) : i === 0));
-    const { talk, alone } = kept?.filesTotal ? kept.goWith : { talk: true, alone: false };
+    const temp = library.expiry.temp.filter(({ root }, i) => (its ? its.temp.includes(root) : i === 0));
+    const { talk, alone } = its?.goWith ?? { talk: true, alone: false };
     const unused = temp.reduce<number | null>((least, one) => (one.unused === null || (least !== null && least < one.unused) ? least : one.unused), null);
     const goes = (kept?.conversations ?? []).map((one) => one.goes);
     const dates = goes.filter((one) => one !== null);
@@ -73,10 +75,10 @@
   const show = (path: string): void => void store.attempt(() => host.openFolder(path));
 </script>
 
-{#snippet part(kind: Kind, total: string, bytes: number | null, says: string, open: (() => void) | null, button: string, chips: { kind: Kind; total: number; open: () => void }[])}
+{#snippet part(kind: Kind, total: string, bytes: number | 'counting', says: string, open: (() => void) | null, button: string, chips: { kind: Kind; total: number; open: () => void }[])}
   <Glyph {kind} size={38} />
   <div class="about">
-    <h2>{total}{#if bytes}<span class="muted small">{formatBytes(bytes)}</span>{/if}{#if open}<button class="link small" onclick={open}>{button}</button>{/if}</h2>
+    <h2>{total}{#if bytes === 'counting'}<span class="wait"><span class="hidden">Counting</span></span>{:else if bytes}<span class="muted small">{formatBytes(bytes)}</span>{/if}{#if open}<button class="link small" onclick={open}>{button}</button>{/if}</h2>
     {#if chips.length > 1}
       <p class="chips">
         {#each chips as chip (chip.kind.word)}<button class="k-{chip.kind.tone}" onclick={chip.open}><span class="tone"><chip.kind.icon size={16} /></span>{chip.kind.word}<span class="muted">{chip.total.toLocaleString('en')}</span></button>{/each}
@@ -129,11 +131,13 @@
       {@render part({ ...noteKind('project'), icon: Notes }, count(project.notes, 'memory note'), project.noteBytes, 'Read at the start of every session. They stay until you or Claude remove them.', project.notes ? () => notes() : null, 'Show notes',
         types.map((one) => ({ ...one, open: () => notes(one.type) })))}
       {@render part(TALK, count(project.conversations, 'conversation'), project.conversationBytes, fates.talks, project.conversations ? conversations : null, 'Show conversations', [])}
-      {@render part(SORT_KINDS.media, all ? count(all.files, 'file') : 'Files', all?.bytes ?? null,
+      {@render part(SORT_KINDS.media, all ? count(all.files, 'file') : 'Files', all?.files === 0 ? 0 : (all?.bytes ?? 'counting'),
         fates.files, all?.files ? () => store.browse({ place, show: 'folders', only: null }) : null, 'Browse files',
         sorts.map((one) => ({ ...one, open: () => store.browse(one.sort === 'media' ? { place, show: 'gallery', only: null } : { place, show: 'latest', only: one.sort }) })))}
     </div>
-    {#if pictures.length}
+    {#if all?.sorts.media && !kept?.counted}
+      <div class="pictures" aria-hidden="true">{#each { length: Math.min(5, all.sorts.media) }, i (i)}<span class="wait"></span>{/each}</div>
+    {:else if pictures.length}
       <div class="pictures">
         {#each pictures.slice(0, 5) as one (one.path)}<button title={one.file} aria-label="Open {baseName(one.file)}" onclick={() => look(one)}><img alt="" class={groundOf(one)} {@attach thumb(one.path, one.modified)} /></button>{/each}
         {#if (kept?.images ?? 0) > 5}<button class="more" onclick={() => store.browse({ place, show: 'gallery', only: null })} aria-label="Show all pictures">+{((kept?.images ?? 0) - 5).toLocaleString('en')}</button>{/if}
@@ -156,6 +160,7 @@
   .about { min-width: 0; display: grid; gap: 6px; }
   .about h2 { display: flex; align-items: baseline; gap: 10px; font-size: 19px; }
   .about h2 .small { font-weight: 400; letter-spacing: 0; }
+  .about h2 .wait { position: relative; width: 52px; height: 12px; border-radius: 4px; background: var(--hover); }
   .about h2 .link { margin-left: auto; font-weight: 600; }
   .says { max-width: 60ch; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; }
@@ -165,6 +170,7 @@
   .chips .muted { color: var(--tone); }
   .pictures { display: flex; gap: 8px; margin: 14px 0 0 56px; max-width: 664px; }
   .pictures button { flex: 0 1 124px; min-width: 0; border-radius: 6px; }
+  .pictures .wait { flex: 0 1 124px; aspect-ratio: 3 / 2; border-radius: 6px; }
   .pictures img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; background: var(--under, var(--well)); }
   .pictures .more { flex: 0 0 56px; background: var(--raised); color: var(--soft); font-weight: 600; text-align: center; }
   .pictures .more:hover { background: var(--hover); color: var(--ink); }

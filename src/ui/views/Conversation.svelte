@@ -286,13 +286,13 @@
   }
 
   let asking = 0;
+  let filesMark = '';
   async function learn(): Promise<void> {
     const mine = ++asking;
-    const [found, left] = await Promise.all([service.asks(projectId, sessionId), service.sessionFiles(projectId, sessionId)]);
+    const [found, left] = await Promise.all([service.asks(projectId, sessionId), service.sessionFiles(projectId, sessionId, filesMark)]);
     if (mine !== asking) return;
     if (JSON.stringify(found) !== JSON.stringify(asks)) asks = found;
-    if (JSON.stringify(left.files) !== JSON.stringify(files)) files = left.files;
-    allFiles = left.all;
+    if (left) ({ files, all: allFiles, mark: filesMark } = left);
   }
   /** Reads what was said since, once at a time: the older of two answers could come last. Whoever asks meanwhile, or while something else is being read, is not forgotten. */
   async function keepUp(how: 'quietly' | 'aloud'): Promise<void> {

@@ -110,9 +110,10 @@
   const formatted = $derived(shape === 'markdown' && !source);
   /** Files of the same conversation, which a text can lead to. */
   let beside = $state.raw<ScratchFile[]>([]);
+  let besideMark = '';
   $effect(() => {
     void store.looks;
-    if (formatted) void service.sessionFiles(projectId, sessionId).then(({ files }) => (beside = files), () => undefined);
+    if (formatted) void service.sessionFiles(projectId, sessionId, besideMark).then((found) => found && ({ files: beside, mark: besideMark } = found), () => undefined);
   });
   const neighbour = $derived(neighbourFinder(beside, sessionId, folderOf(file?.path ?? '')));
   /** While its text is open, the reader hears of changes first. */

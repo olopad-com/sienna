@@ -73,7 +73,7 @@ const settingsToCopy = (config: Config, from: string, to: string): { key: string
 interface Part { notes: Note[]; /** Pictures and the like, kept among the notes. */ others: number; conversations: number; files: number; /** What an earlier copy brought there. */ before: number }
 
 async function partOf(library: ClaudeLibrary, request: CarryRequest, id: string, newId: string, memoryId: string, rename: Rename): Promise<Part> {
-  const [notes, conversations, files] = [library.notes(id), library.conversations(id), library.filesNow(id)];
+  const [notes, conversations, files] = [library.notes(id), library.conversations(id), await library.files(id)];
   if (request.mode !== 'copy') return { notes, others: 0, conversations: conversations.length, files: countFiles(files), before: 0 };
   const wanted = request.notes ? notes : [];
   const [fresh, talks] = await Promise.all([request.notes ? notesToCopy(library, id, memoryId, rename) : null, request.conversations ? conversationsToCopy(library, id, newId) : null]);

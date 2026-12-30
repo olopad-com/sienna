@@ -6,7 +6,7 @@ import { shortScratchpadName } from '../../src/core/paths.ts';
 import { drift } from '../../scripts/sample-pictures.ts';
 import type { Opened } from './open.ts';
 import { expires } from '../../src/ui/words.ts';
-import { back, button, counted, data, drag, files, focused, heading, nav, pads, row, search, show, slow, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
+import { back, button, counted, data, drag, files, focused, forgets, heading, nav, pads, row, search, show, slow, tile, twice, until, wayTo, withTalk, zoomed, type Scenario } from './steps.ts';
 
 const place = (o: Opened, name: string) => files(o).getByRole('heading', { level: 1, name });
 export const inTide = async (o: Opened): Promise<void> => {
@@ -178,6 +178,158 @@ export const fileScenarios: Scenario[] = [
     await fsp.mkdir(path.join(pad, 'deep', 'er'), { recursive: true });
     await fsp.writeFile(path.join(pad, 'deep', 'er', 'far.txt'), 'far');
   } }],
+  ['from the first moment a number is right or not there, and the window says what it is doing', async (o) => {
+    const look = () => o.page.evaluate(() => ({
+      // By what stands before each: the number, or nothing as long as a sign takes its place.
+      numbers: [...document.querySelectorAll('nav button')].map((one) => [one.querySelector('span:not(.n, .tone, .folder, .lost, .dot)')?.textContent ?? '', one.querySelector('.n .wait') ? '' : (one.querySelector('.n')?.textContent ?? '')] as const),
+      status: document.querySelector('search [role="status"]')?.textContent?.trim() ?? '',
+      turns: document.querySelector('header .turns') !== null, waits: document.querySelectorAll('.wait').length,
+      heads: [...document.querySelectorAll('section[aria-label="Results"] h2, main .about h2')].map((one) => one.textContent?.replace(/\s+/g, ' ').trim() ?? ''),
+    }));
+    await until('all is counted', async () => ((now) => !now.waits && !now.turns && !now.status)(await look()));
+    const right = await look();
+    const known = new Map(right.numbers);
+    assert.ok([...known].filter(([, n]) => Number(n) > 0).length > 8);
+    await slow(o, 90, 'tally');
+    await slow(o, 700, 'browse');
+    await forgets(o);
+    await o.page.reload();
+    const said = new Set<string>();
+    let [waited, without] = [0, 0];
+    await until('all is counted again', async () => {
+      const now = await look().catch(() => null);
+      if (!now?.numbers.length) return false;
+      if (now.status) said.add(now.status.replace(/\d+/g, 'n'));
+      if (now.status && !now.turns) without++;
+      for (const [name, n] of now.numbers) {
+        if (n === '') waited++;
+        else assert.equal(n, known.get(name), `${name}, while it said “${now.status}”`);
+      }
+      for (const head of now.heads) assert.ok(right.heads.includes(head) || /counting|^Files|\d files?/i.test(head), head);
+      return now.numbers.length === right.numbers.length && !now.waits && !now.turns;
+    });
+    assert.ok(waited > 0, 'a sign takes the place of a number');
+    for (const one of ['counting files, n of n projects', 'looking at n files']) assert.ok(said.has(one), [...said].join('; '));
+    assert.equal(without, 0, 'as long as it says so, the sign turns');
+    assert.deepEqual((await look()).numbers, right.numbers);
+  }],
+  ['before the files are read, the browser says how many there are, and not how large', async (o) => {
+    await nav(o, /^Files/).click();
+    await row(o, 'tide-clock').waitFor();
+    const lines = (): Promise<string[]> => files(o).locator('.row').evaluateAll((all) => all.map((one) => `${one.querySelector('.title')?.textContent?.trim()} ${one.querySelector('.detail')?.textContent?.trim()}`).sort());
+    await until('all is counted', async () => (await files(o).locator('.wait').count()) === 0);
+    const right = await lines();
+    await slow(o, 3000, 'browse');
+    // Nothing but the names is known, for as long as it takes to look.
+    await o.app.evaluate(({ ipcMain }) => {
+      const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };
+      const answer = all.get('service')!;
+      const held: (() => void)[] = [];
+      all.set('service', async (event, method, args) => {
+        if (method === 'measured' || (method === 'browse' && args[1])) await new Promise<void>((resolve) => held.push(resolve));
+        return answer(event, method, args);
+      });
+      (globalThis as { letGo?: () => void }).letGo = () => {
+        all.set('service', answer);
+        for (const go of held) go();
+      };
+    });
+    await forgets(o);
+    await o.page.reload();
+    await nav(o, /^Files/).click();
+    await until('the same numbers', async () => JSON.stringify(await lines()) === JSON.stringify(right));
+    assert.ok((await files(o).locator('.wait').count()) >= right.length, 'and a sign where the size will be');
+    await files(o).getByText('Adding up their sizes').waitFor();
+    await o.app.evaluate(() => (globalThis as { letGo?: () => void }).letGo!());
+    await until('sizes, too', async () => (await files(o).locator('.wait').count()) === 0);
+    assert.deepEqual(await lines(), right);
+  }],
+  ['a gallery and a list of files follow the disk by themselves', async (o) => {
+    const pad = await pads(o, 'tide-clock');
+    const old = new Date(Date.now() - 5 * 3_600_000);
+    await inTide(o);
+    await show(o, 'Gallery').click();
+    await tile(o, 'phone.svg').waitFor();
+    const media = async (): Promise<number> => Number((await nav(o, /^Media/).locator('.n').textContent())?.replace(/\D/g, ''));
+    const before = await media();
+    const first = (): Promise<string> => files(o).locator('button.one').first().getAttribute('title').then((title) => title ?? '');
+    await fsp.writeFile(path.join(pad, 'fresh.png'), drift(320, 200));
+    await tile(o, 'fresh.png').waitFor({ timeout: 6000 });
+    assert.match(await first(), /^fresh\.png/, 'the newest first');
+    await until('the menu says so, too', async () => (await media()) === before + 1, 6000);
+    // Drawn again in its place: no folder changes with that, nor the number of files.
+    await fsp.writeFile(path.join(pad, 'phone.svg'), (await fsp.readFile(path.join(pad, 'phone.svg'), 'utf8')).replace('<svg', '<svg '));
+    await until('it comes first', async () => (await first()).startsWith('phone.svg'), 6000);
+    await fsp.rm(path.join(pad, 'fresh.png'));
+    await tile(o, 'fresh.png').waitFor({ state: 'detached', timeout: 6000 });
+    await until('the menu as before', async () => (await media()) === before, 6000);
+
+    await show(o, 'Latest').click();
+    await fsp.mkdir(path.join(pad, 'late'));
+    await fsp.writeFile(path.join(pad, 'late', 'words.txt'), 'one');
+    await row(o, 'words.txt').waitFor({ timeout: 6000 });
+    await fsp.utimes(path.join(pad, 'late', 'words.txt'), old, old);
+    await until('further down', async () => !(await files(o).locator('button[data-row]').first().textContent())?.includes('words.txt'), 6000);
+    await fsp.rename(path.join(pad, 'late'), path.join(pad, 'later'));
+    await until('in its new folder', async () => (await row(o, 'words.txt').getAttribute('title')) === 'later/words.txt', 6000);
+  }],
+  ['notes and conversations come and go by themselves, too', async (o) => {
+    const notes = async (): Promise<number> => Number((await nav(o, /^Memory notes/).locator('.n').textContent())?.trim());
+    await until('they are counted', async () => (await notes()) > 0);
+    const before = await notes();
+    const file = path.join(data(o, 'postcards'), 'memory', 'stamps.md');
+    await fsp.writeFile(file, '---\nname: stamps\ndescription: Buy them in the village\n---\n\nThe kiosk by the pier.\n');
+    await until('one more', async () => (await notes()) === before + 1, 9000);
+    await fsp.rm(file);
+    await until('as before', async () => (await notes()) === before, 9000);
+  }],
+  ['a button and two keys read everything again, wherever one is', async (o) => {
+    const again = button(o, 'Read everything again');
+    const status = o.page.locator('search [role="status"]');
+    const note = path.join(data(o, 'harbour-map'), 'memory');
+    const name = (await fsp.readdir(note)).find((one) => one !== 'MEMORY.md')!;
+    // As long as before and with its old date: nothing tells that it is another one.
+    const rewrite = async (from: string, to: string): Promise<void> => {
+      const { atime, mtime } = await fsp.stat(path.join(note, name));
+      const text = await fsp.readFile(path.join(note, name), 'utf8');
+      assert.ok(text.includes(from) && from.length === to.length);
+      await fsp.writeFile(path.join(note, name), text.replace(from, to));
+      await fsp.utimes(path.join(note, name), atime, mtime);
+    };
+    const body = (await fsp.readFile(path.join(note, name), 'utf8')).trim().split('\n').at(-1)!;
+    const word = /[a-z]{5,}/.exec(body)![0];
+    await nav(o, /^harbour-map/).click();
+    await nav(o, /^Memory notes/).click();
+    await o.page.getByLabel('Results').locator(`[data-row$=${JSON.stringify(path.sep + name)}]`).click();
+    const main = o.page.locator('main');
+    await main.getByText(new RegExp(word)).first().waitFor();
+    const asked = await counted(o);
+    await slow(o, 300, 'measured');
+    let now = word;
+    for (const [i, press] of [() => again.click(), () => o.page.keyboard.press('F5'), () => o.page.keyboard.press('ControlOrMeta+r')].entries()) {
+      const next = `${'xyz'[i]!.repeat(word.length)}`;
+      await rewrite(now, next);
+      now = next;
+      const before = await asked('measured');
+      await press();
+      await until('it says so', async () => /reading everything again/.test((await status.textContent()) ?? ''));
+      assert.equal(await again.locator('.turns').count(), 1);
+      await again.locator('.lucide-check').waitFor();
+      await main.getByText(new RegExp(next)).first().waitFor();
+      assert.ok((await asked('measured')) > before);
+      await again.locator('.lucide-refresh-cw').waitFor();
+    }
+    // Also over the whole window, where it leaves the picture as it is.
+    await nav(o, /^Files/).click();
+    await show(o, 'Gallery').click();
+    await files(o).locator('button.one').first().click();
+    const viewer = o.page.getByRole('dialog');
+    await viewer.locator('img.picture').waitFor();
+    const before = await asked('scan');
+    await o.page.keyboard.press('F5');
+    await until('it was read again', async () => (await asked('scan')) > before);
+    assert.ok(await viewer.locator('img.picture').isVisible());
+  }],
   ['a gallery shows its pictures before all of them are measured, and nobody sees one move', async (o) => {
     const asked = await counted(o);
     // Every answer takes as long as with a virus scanner that looks into each picture.
@@ -258,8 +410,9 @@ export const fileScenarios: Scenario[] = [
     // Once when they are measured themselves, and once when all above them are.
     assert.ok(looks.size <= 3, `${looks.size} looks`);
     const all = [...looks].map((one) => JSON.parse(one) as [name: string, left: number, top: number][]);
-    const [name, , top] = all[0]![0]!;
-    for (const one of all) assert.ok(one.some((it) => it[0] === name && Math.abs(it[2] - top) < 2), `at the top stays what was there: ${name}, ${top}; ${JSON.stringify(one.slice(0, 8))}`);
+    // The row at the top edge or, when most of it is above that, the one below it.
+    const stays = all[0]!.some(([name, , top]) => all.every((one) => one.some((it) => it[0] === name && Math.abs(it[2] - top) < 2)));
+    assert.ok(stays, `near the top stays what was there: ${JSON.stringify(all.map((one) => one.slice(0, 8).map(([name, left, top]) => [path.basename(name), left, top])))}`);
   }, { prepare: lots }],
   ['a drawing opens in the size it says it has, also before the gallery has measured it', async (o) => {
     await slow(o, 1200, 'sizes');

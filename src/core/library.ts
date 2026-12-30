@@ -5,10 +5,11 @@ import path from 'node:path';
 import { folderOf, readConfig } from './config-file.ts';
 import { clearing, DAY, keeping, type Clearing, type Keeping } from './expiry.ts';
 import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.ts';
+import { tally, Tree, type Tally } from './tree.ts';
 import { pickFolder, suggestFolders } from './find-folder.ts';
 import { allowed, anyCase, findLocations, folderName, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
 import { asksIn, emptyIndex, MARK, readMessages, readOn, type TranscriptIndex } from './transcript.ts';
-import { countFiles } from '../shared/sorts.ts';
+import { added, measure, type Measured } from '../shared/sorts.ts';
 import type { Area, Ask, Conversation, Expiry, FolderSuggestion, Library, Note, Project, RunningSession, ScratchFile, Transcript } from './types.ts';
 
 interface StoredTranscript {
@@ -30,16 +31,29 @@ interface StoredTranscript {
 /** A file as it was found. When it goes also depends on its conversation, so that is worked out when someone asks. */
 export type Found = Omit<ScratchFile, 'goes'> & { used: number };
 
-interface Measured {
-  /** When to look at the disk again. */
-  until: number;
+interface Looked {
+  /** When it was looked at, and how long that takes when little has changed. */
+  at: number;
+  cost: number;
   files: Found[];
+  /** Of each scratchpad. As long as they are the same lists, so is the one above. */
+  lists?: Found[][];
+}
+/** A count that goes on. */
+interface Counting {
+  every: boolean;
+  files: Promise<Found[]>;
 }
 
-const MEASURE_AGAIN_AFTER = 20_000;
-const LOOK_BESIDE_AFTER = 2000;
-/** So much longer still where many projects are looked at together and nothing is running in this one. */
-const QUIET_FOR = 13_000;
+/** What a person has in front of them is looked at so soon again, and after so many times as long as that takes. */
+const AGAIN_AFTER = { least: 1500, times: 20 };
+/** The same of a project where nothing goes on, among many. */
+const QUIET = { least: 5000, times: 100 };
+/** One where something was written so shortly ago is not quiet. */
+const LIVELY = 600_000;
+/** So long, with each look, for files that no folder tells about. */
+const GO_ON_FOR = { lively: 50, quiet: 10 };
+const SUGGEST_AGAIN_AFTER = 20_000;
 const ASK_SYSTEM_AGAIN_AFTER = 600_000;
 const HOUR = 3_600_000;
 
@@ -49,11 +63,18 @@ export class ClaudeLibrary {
   #notes = new Map<string, Note[]>();
   /** By project and session, as `keyOf` puts them together. */
   #sessions = new Map<string, StoredTranscript>();
-  #scratch = new Map<string, Measured>();
-  /** The same of one session, for the page it is open on. */
-  #own = new Map<string, Measured>();
-  #counting = new Map<string, Promise<Found[]>>();
-  #beside = new Map<string, Measured>();
+  #scratch = new Map<string, Looked>();
+  /** Every scratchpad that was gone through, by its project and folder. */
+  #trees = new Map<string, Tree<Found>>();
+  /** Those of a project where not every file was asked about again in this round. */
+  #rounds = new Map<string, Tree<Found>[]>();
+  /** What someone has in front of them. */
+  #sight: string[] = [];
+  #counting = new Map<string, Counting>();
+  /** By project and session, from the names of the files alone, until they are counted. */
+  #names = new Map<string, Promise<Map<string, Tally>>>();
+  #beside = new Map<string, Looked>();
+  #sums = new WeakMap<Found[], Measured>();
   #firsts = new WeakMap<Found[], Found[]>();
   #suggested = new Map<string, { until: number; list: FolderSuggestion[] }>();
   #scanning: Promise<unknown> = Promise.resolve();
@@ -468,67 +489,132 @@ export class ClaudeLibrary {
     return [...ids];
   }
 
-  async files(projectId: string): Promise<Found[]> {
+  /**
+   * The scratchpads of a project, the newest file first, as they are on the disk
+   * now or were a moment ago. `among`: as one of many. `every`: asks about each file.
+   */
+  files(projectId: string, { among = false, every = false } = {}): Promise<Found[]> {
     const before = this.#scratch.get(projectId);
-    if (before && Date.now() < before.until) return before.files;
-    const mine = this.#counting.get(projectId) ?? this.#count(projectId).finally(() => this.#counting.delete(projectId));
+    if (before && !every && Date.now() < before.at + this.#pause(projectId, before, among)) return Promise.resolve(before.files);
+    const running = this.#counting.get(projectId);
+    if (running && (running.every || !every)) return running.files;
+    const files = Promise.resolve(running?.files.catch(() => undefined)).then(() => this.#count(projectId, every));
+    const mine: Counting = { every, files };
     this.#counting.set(projectId, mine);
-    return mine;
+    const over = (): void => void (this.#counting.get(projectId) === mine && this.#counting.delete(projectId));
+    files.then(over, over);
+    return files;
   }
 
-  async #count(projectId: string): Promise<Found[]> {
-    const [started, changes] = [Date.now(), this.#changes];
-    const files: Found[] = [];
-    for (const sessionId of await this.sessionIds(projectId)) for (const one of await this.#walkOne(projectId, sessionId)) files.push(one);
-    files.sort((a, b) => b.modified - a.modified);
+  #pause(projectId: string, { cost, files }: Looked, among: boolean): number {
+    const { least, times } = among && !this.#isLively(projectId, files) ? QUIET : AGAIN_AFTER;
+    return Math.max(least, cost * times);
+  }
+  #isLively(projectId: string, files: Found[]): boolean {
+    return (files[0]?.modified ?? 0) > Date.now() - LIVELY || Boolean(this.#projects.find((one) => one.id === projectId)?.running.length);
+  }
+
+  async #count(projectId: string, every: boolean): Promise<Found[]> {
+    const changes = this.#changes;
+    const trees = new Map<string, Tree<Found>>();
+    for (const sessionId of await this.sessionIds(projectId)) for (const folder of this.scratchpads(projectId, sessionId)) trees.set(keyOf(projectId, folder), this.#tree(projectId, sessionId, folder));
+    for (const tree of trees.values()) await tree.look(every);
+    const known = this.#scratch.get(projectId);
+    if (known && !every && changes === this.#changes) {
+      for (const tree of trees.values()) tree.again(this.#sight);
+      await this.#goOn(projectId, [...trees.values()], Date.now() + (this.#isLively(projectId, known.files) ? GO_ON_FOR.lively : GO_ON_FOR.quiet));
+    }
+    const lists = [...trees.values()].map((one) => one.files);
+    const same = known && known.lists?.length === lists.length && lists.every((one, i) => one === known.lists?.[i]);
+    const files = same ? known.files : lists.flat().sort((a, b) => b.modified - a.modified);
     if (changes !== this.#changes) return files;
-    // What takes long to count is counted less often, so that Sienna stays near one percent of one processor.
-    const now = Date.now();
-    this.#scratch.set(projectId, { until: now + Math.max(MEASURE_AGAIN_AFTER, (now - started) * 100), files });
+    for (const key of this.#trees.keys()) if (key.startsWith(`${projectId}/`) && !trees.has(key)) this.#trees.delete(key);
+    this.#scratch.set(projectId, { at: Date.now(), cost: [...trees.values()].reduce((sum, one) => sum + one.cost, 0), files, lists });
+    this.#names.delete(projectId);
     const project = this.#projects.find((one) => one.id === projectId);
     if (project) this.#fill(project);
     return files;
   }
 
-  async #walkOne(projectId: string, sessionId: string): Promise<Found[]> {
-    const files: Found[] = [];
-    for (const folder of this.scratchpads(projectId, sessionId)) {
-      const found = await walk(folder, { bundle: true });
-      for (const one of found.files) {
-        if (one.link !== null) continue;
-        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, used: one.used, look: lookOf(one.file), title: null, bundle: null, link: null });
-      }
-      for (const one of found.bundles) {
-        files.push({ kind: 'file', projectId, sessionId, area: 'scratchpad', file: one.file, path: one.path, bytes: one.bytes, modified: one.modified, used: one.used, look: 'binary', title: null, bundle: { files: one.files }, link: null });
-      }
-    }
-    return files;
+  /** Asks about some files more than the folders tell of, all of them in turn. */
+  async #goOn(projectId: string, trees: Tree<Found>[], until: number): Promise<void> {
+    let left = (this.#rounds.get(projectId) ?? []).filter((one) => trees.includes(one));
+    if (!left.length) left = trees;
+    while (left[0] && Date.now() < until && (await left[0].goOn(until))) left = left.slice(1);
+    this.#rounds.set(projectId, left);
+  }
+
+  /** These are asked about with every look: one that was written again in its place shows at once where someone sees it. */
+  watch(paths: string[]): void {
+    this.#sight = paths;
+  }
+
+  #tree(projectId: string, sessionId: string, folder: string): Tree<Found> {
+    const key = keyOf(projectId, folder);
+    const known = this.#trees.get(key);
+    if (known) return known;
+    const about = { kind: 'file', projectId, sessionId, area: 'scratchpad', title: null, link: null } as const;
+    const tree = new Tree<Found>(folder, {
+      file: (file, at, stat) => ({ ...about, file, path: at, ...stat, look: lookOf(file), bundle: null }),
+      bundle: ({ file, path: at, files, bytes, modified, used }) => ({ ...about, file, path: at, bytes, modified, used, look: 'binary', bundle: { files } }),
+    });
+    this.#trees.set(key, tree);
+    return tree;
   }
 
   /** The scratchpad of one session, newest first: what Claude just wrote and speaks of is to be found at once. */
   async filesOf(projectId: string, sessionId: string): Promise<Found[]> {
-    const key = keyOf(projectId, sessionId);
-    const before = this.#own.get(key);
-    const [started, changes] = [Date.now(), this.#changes];
-    if (before && started < before.until) return before.files;
-    const files = (await this.#walkOne(projectId, sessionId)).sort((a, b) => b.modified - a.modified);
-    const now = Date.now();
-    if (changes === this.#changes) this.#own.set(key, { until: now + (now - started) * 100, files });
-    return files;
+    const lists: Found[][] = [];
+    for (const folder of this.scratchpads(projectId, sessionId)) lists.push(await this.#tree(projectId, sessionId, folder).look());
+    return lists.flat().sort((a, b) => b.modified - a.modified);
+  }
+
+  /** How many files each session has in its scratchpad, from their names alone. */
+  names(projectId: string): Promise<Map<string, Tally>> {
+    const known = this.#names.get(projectId);
+    if (known) return known;
+    const mine = (async () => {
+      const found = new Map<string, Tally>();
+      for (const sessionId of await this.sessionIds(projectId)) {
+        for (const folder of this.scratchpads(projectId, sessionId)) {
+          const [one, before] = [await tally(folder), found.get(sessionId)];
+          found.set(sessionId, before ? added({ ...ofNames, ...before }, { ...ofNames, ...one }) : one);
+        }
+      }
+      return found;
+    })();
+    this.#names.set(projectId, mine);
+    mine.catch(() => this.#names.delete(projectId));
+    return mine;
+  }
+
+  /** How much a project has, also what its sessions left beside their scratchpads. Until each file was asked about, their names say how many there are. */
+  async measured(projectId: string, among = false): Promise<Measured> {
+    const files = this.#scratch.get(projectId)?.files;
+    const sums = files ? [this.sumOf(files)] : [...(await this.names(projectId)).values()].map((one) => ({ ...ofNames, ...one }));
+    return sums.reduce(added, this.sumOf(await this.beside(projectId, among)));
+  }
+  /** Added up once for every list. */
+  sumOf(files: Found[]): Measured {
+    const sum = this.#sums.get(files) ?? measure(files);
+    this.#sums.set(files, sum);
+    return sum;
   }
 
   /** What a project's sessions left beside their scratchpads: output of background commands, and long answers saved as files. `among`: as one of many. */
   async beside(projectId: string, among = false): Promise<Found[]> {
     const before = this.#beside.get(projectId);
-    if (before && Date.now() < before.until + (among && !this.#projects.find((one) => one.id === projectId)?.running.length ? QUIET_FOR : 0)) {
+    if (before && Date.now() < before.at + this.#pause(projectId, before, among)) {
       // Its conversation may have been read since.
       for (const one of before.files) one.title ??= this.titleOf(projectId, one.sessionId, one.area, one.file);
       return before.files;
     }
-    const changes = this.#changes;
+    const [began, changes] = [Date.now(), this.#changes];
     const files: Found[] = [];
     for (const sessionId of await this.sessionIds(projectId)) for (const one of await this.besideOf(projectId, sessionId)) files.push(one);
-    if (changes === this.#changes) this.#beside.set(projectId, { until: Date.now() + LOOK_BESIDE_AFTER, files });
+    files.sort((a, b) => b.modified - a.modified);
+    const now = Date.now();
+    if (changes === this.#changes) this.#beside.set(projectId, { at: now, cost: now - began, files });
     return files;
   }
 
@@ -600,13 +686,13 @@ export class ClaudeLibrary {
   /** Says how much was counted. A look at the disk and a count can overlap, so whichever ends later does this. */
   #fill(project: Project): void {
     const files = this.#scratch.get(project.id)?.files;
-    if (files) [project.files, project.scratchpadBytes] = [countFiles(files), files.reduce((sum, file) => sum + file.bytes, 0)];
+    if (files) ({ files: project.files, bytes: project.scratchpadBytes } = this.sumOf(files));
   }
 
   /** Call after a change, so that the next look reads the disk again. */
   forget(): void {
     this.#changes++;
-    for (const one of [this.#scratch, this.#own, this.#counting, this.#beside]) one.clear();
+    for (const one of [this.#scratch, this.#trees, this.#rounds, this.#counting, this.#names, this.#beside]) one.clear();
     this.searchAgain();
     this.#dropGone();
   }
@@ -633,7 +719,7 @@ export class ClaudeLibrary {
     const list = await suggestFolders(project.folder, touched, this.at.homeDir, (folder) => taken.has(folder));
     // It goes through much of the home folder, and the page asks at every look at the disk.
     const now = Date.now();
-    suggested.set(projectId, { until: now + Math.min(60_000, Math.max(MEASURE_AGAIN_AFTER, (now - started) * 100)), list });
+    suggested.set(projectId, { until: now + Math.min(60_000, Math.max(SUGGEST_AGAIN_AFTER, (now - started) * 100)), list });
     return list;
   }
 
@@ -715,6 +801,8 @@ async function readLink(at: string): Promise<{ target: string; broken: boolean }
   return last === undefined ? null : { target: last, broken: !(await exists(last)) };
 }
 
+/** What only their names can't say. */
+const ofNames = { bytes: null, newest: 0 };
 const never = Infinity;
 /** There are no dates after this one. Someone who writes 99999999 days means never. */
 const LAST_DATE = 8.64e15;

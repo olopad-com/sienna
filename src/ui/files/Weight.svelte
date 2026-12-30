@@ -33,7 +33,7 @@
   {#if parts.length}<div class="bar" aria-hidden="true">{#each parts as { sort, bytes } (sort)}<span class="k-{kindOf(sort).tone}" style:flex-grow={bytes / total}></span>{/each}</div>{/if}
   <p class="line">
     <strong>{count(items, 'item')}{#if (folder.counted || bytes) && known}, {formatBytes(bytes)}{/if}</strong>
-    {#if !folder.counted}<span class="muted">Counting</span>{/if}
+    {#if !folder.counted}<span class="muted">Adding up their sizes</span>{/if}
     <span class="legend">
       {#each parts.slice(0, LEGEND) as { sort, bytes } (sort)}{const { icon: Icon, tone, word } = $derived(kindOf(sort))}<span class="k-{tone}"><Icon size={16} />{word} {formatBytes(bytes)}</span>{/each}
     </span>

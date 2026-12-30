@@ -18,8 +18,7 @@
   let { beside = false }: { beside?: boolean } = $props();
 
   const { place, show } = $derived(store.browsing);
-  const counted = $derived(store.lists?.filesTotal !== null);
-  const live = new Live(() => (void counted, { key: `folder ${keyOf(place)}`, every: show === 'folders' ? 2500 : 6000, get: () => service.folder(place) }), sameFolder);
+  const live = new Live(() => ({ key: `folder ${keyOf(place)}`, every: show === 'folders' ? 2000 : 6000, get: () => service.folder(place) }), sameFolder);
   const folder = $derived(live.value);
   const above = $derived(parentOf(place));
 
@@ -68,8 +67,6 @@
   {:else if show === 'gallery'}<Gallery {folder} {beside} />
   {:else if show === 'latest'}<Latest {folder} {beside} />
   {:else if folder.folders.length || folder.files.length}<Folders {folder} {beside} />
-  {:else if !folder.counted}
-    <div class="waiting" aria-label="Counting the files" aria-busy="true">{#each { length: 9 }, i (i)}<div class="wait"></div>{/each}</div>
   {:else if place.projectId === null}
     <Nothing icon={FolderEmpty} title="No files yet" text="Claude puts temporary work here: scripts, pictures, drafts, and what its commands print. It shows up by itself." />
   {:else if place.sessionId === null}

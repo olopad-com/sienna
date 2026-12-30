@@ -11,26 +11,38 @@ export const LOOK_AHEAD = 400;
 
 export interface Left { sorts: Record<FileSort, number>; /** The newest few. */ pictures: ScratchFile[]; images: number }
 
+/** An answer that can be asked for again. Whoever does so with its `mark` hears nothing when nothing is new: there can be thousands of files in it. */
+export type Marked<T> = T & { mark: string };
+
 /** Work on Claude Code's files. Runs in a process of its own, so the window never waits for the disk. */
 export interface ServiceApi {
   /** `back`: the person has just come back to the window. */
   scan(back?: boolean): Library;
   /** Changes that were cut off and have been put back, or not. Each is told once. */
   recovered(): Recovered[];
-  /** Everything kept for one project, or for all of them. Counting scratchpad files can take seconds; without `count`, `filesTotal` is null until someone asked. */
-  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; filesTotal: number | null; sorts: Record<FileSort, number>; projects: Project[]; /** The newest pictures, and how many there are. */ pictures: ScratchFile[]; images: number; /** What each conversation left behind, by its id. */ left: Record<string, Left>; /** The files of every project counted so far. */ measured: Record<string, Measured>; /** From when on the first of its files can be deleted by itself; only for one project. */ goes: number | null; /** The temp folders they are in. */ temp: string[]; /** Whether some go with a conversation, and whether some are saved answers that go one by one. */ goWith: { talk: boolean; alone: boolean } };
-  /** The same for every project, counted again where that is due: a search and the lists of one project leave the others as they were. */
-  measured(projectId?: string): Record<string, Measured>;
+  /**
+   * Everything kept for one project, or for all of them. Asking the disk about each
+   * file can take seconds the first time. Without `count` nobody waits for that:
+   * `counted` is false then, and nothing is said of the files rather than half of it.
+   */
+  browse(projectId?: string, count?: boolean): { notes: Note[]; conversations: Conversation[]; files: ScratchFile[]; counted: boolean; projects: Project[]; /** The newest pictures, and how many there are. */ pictures: ScratchFile[]; images: number; /** What each conversation left behind, by its id. */ left: Record<string, Left>; /** How much every project has, as far as that is known. */ measured: Record<string, Measured>; /** From when on the first of its files can be deleted by itself; only for one project. */ goes: number | null; /** The temp folders they are in. */ temp: string[]; /** Whether some go with a conversation, and whether some are saved answers that go one by one. */ goWith: { talk: boolean; alone: boolean } };
+  /** How much one project has. The names of its files are enough for that, and are there in a moment. */
+  tally(projectId: string): Measured;
+  /** The same of every project, looked at again where that is due. `projectId`: the one in front of the person. `every`: asks the disk about each file. */
+  measured(projectId?: string, every?: boolean): Record<string, Measured>;
   search(text: string, projectId?: string): SearchResult;
   /** A note: what it says, and the whole file with the lines Claude keeps above it. */
   note(projectId: string, file: string): { note: Note; body: string; source: string };
   transcript(projectId: string, sessionId: string, from?: number, to?: number): Transcript;
   /** Everything the person wrote in a conversation, to jump to. */
   asks(projectId: string, sessionId: string): Ask[];
-  /** What is in one place of the file browser now. Scratchpads are added up by `browse` with `count`. */
+  /** What is in one place of the file browser now. */
   folder(place: Place): Folder;
-  /** The files below a place, newest first. The filter is for `all`. */
-  below(place: Place, what: 'media' | 'all', filter?: FileFilter): Below;
+  /**
+   * The files below a place, newest first, or null when it is still what `mark` came
+   * with. The filter is for `all`. `sight`: the files the person sees at this moment.
+   */
+  below(place: Place, what: 'media' | 'all', filter?: FileFilter, mark?: string, sight?: string[]): Marked<Below> | null;
   /** How large pictures are that `below` has told of, in the same order. Each has to be opened for it, which can take long. */
   sizes(paths: string[]): ({ width: number; height: number } | null)[];
   /** What fills a place, by sort, the heaviest first. */
@@ -40,8 +52,8 @@ export interface ServiceApi {
   text(ref: FileRef, from: From, encoding?: Encoding): TextPart | null;
   /** What happened to it since: asked again and again while it is on screen. */
   follow(ref: FileRef, known: Known, only?: 'look'): Followed;
-  /** The scratchpad of one conversation, and how many files the file browser has for it: also what its commands printed, and what is in packages. */
-  sessionFiles(projectId: string, sessionId: string): { files: ScratchFile[]; all: number };
+  /** The scratchpad of one conversation, and how many files the file browser has for it: also what its commands printed, and what is in packages. Null when it is still what `mark` came with. */
+  sessionFiles(projectId: string, sessionId: string, mark?: string): Marked<{ files: ScratchFile[]; all: number }> | null;
   suggest(projectId: string): FolderSuggestion[];
   planCarry(request: CarryRequest): CarryPlan;
   carry(request: CarryRequest): Outcome;

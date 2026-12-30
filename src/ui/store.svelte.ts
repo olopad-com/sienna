@@ -1,6 +1,6 @@
 import type { BackupScope, Conversation, FileRef, Item, ItemKind, Library, Outcome, Place, Progress, Project, ScratchFile, SearchResult } from '../core/types.ts';
 import type { AppInfo } from '../shared/api.ts';
-import { sortOf, type FileSort } from '../shared/sorts.ts';
+import { added, NOTHING, sortOf, type FileSort, type Measured } from '../shared/sorts.ts';
 import { host, on, service } from './api.svelte.ts';
 import { labels, shorter, tidy } from './words.ts';
 
@@ -51,6 +51,17 @@ export interface Question {
 
 type Lists = Awaited<ReturnType<typeof service.browse>>;
 
+/** Milliseconds between two looks: whether files came, went or changed, and whether notes, conversations or projects did. */
+const FILES_EVERY = 2000;
+const REST_EVERY = 5000;
+/** What is open is compared with its own file at least so often. */
+const OPEN_EVERY = 20_000;
+/** A look takes no more than a twentieth of the time, as long as that keeps nobody waiting for longer than this. */
+const LONGEST_PAUSE = 10_000;
+/** So long the button says that everything was read again. */
+const SAID_FOR = 1600;
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const viewOf = (item: Item, message: number | null = null): View =>
   item.kind === 'note'
     ? { at: 'note', projectId: item.projectId, file: item.file }
@@ -96,8 +107,12 @@ class Store {
   viewer = $state.raw<{ files: ScratchFile[]; at: number; /** Of their conversations, when the lists of this moment may not have them. */ titles?: Record<string, string> | undefined } | null>(null);
   projectId = $state<string | null>(null);
   lists = $state.raw<Lists | null>(null);
-  /** How much every project has. It stays while the lists change to another one. */
-  measured = $state.raw<Lists['measured']>({});
+  /** How much every project has, as soon as the names of its files were counted. It stays while the lists change to another one. */
+  measured = $state.raw<Record<string, Measured>>({});
+  /** How many projects that is done for, while it goes on. */
+  counting = $state.raw<{ done: number; total: number } | null>(null);
+  /** Whether someone asked to read everything again. */
+  renewing = $state<'' | 'reading' | 'done'>('');
   results = $state.raw<SearchResult | null>(null);
   /** A conversation that a file has led to, when the lists of this moment may not have it. */
   met = $state.raw<Conversation | null>(null);
@@ -124,11 +139,31 @@ class Store {
   looks = $state(0);
   #asked = 0;
   #toast = 0;
+  #naming: Promise<void> | null = null;
+  /** What the lists say about files, by `mark`. */
+  #listed = '';
+  /** Which project they are of, once every file in them was asked about. */
+  #listedOf: string | null | undefined;
+  #openedAt = 0;
   /** What was listed before a search began. */
   #before: Pick<Step, 'kind' | 'noteType'> | null = null;
 
   projects = $derived(this.library?.projects ?? []);
   names = $derived(labels(this.projects));
+  /** What the chosen project has, or all of them together. Null until every part of it is known: a part is a wrong number. */
+  sum = $derived.by((): Measured | null => {
+    if (!this.library) return null;
+    let sum = NOTHING;
+    for (const { id } of this.projects) {
+      const one = this.measured[id];
+      if (this.projectId !== null && this.projectId !== id) continue;
+      if (!one) return null;
+      sum = added(sum, one);
+    }
+    return sum;
+  });
+  /** Another word when there are other files, or one was written again. */
+  mark = $derived(this.sum && `${this.projectId} ${this.sum.files} ${this.sum.bytes} ${this.sum.newest}`);
   searching = $derived(this.query.trim() !== '');
   /** The file browser stands where the list is otherwise; over the whole width while none of its files is open. */
   inFiles = $derived(this.kind === 'file' && !this.searching);
@@ -164,9 +199,9 @@ class Store {
     });
     this.info = await host.info();
     // From the start, also when the first look fails or counting takes long.
-    const again = (back = false): void => void ((this.library || this.broken) && this.refresh(back));
-    window.addEventListener('focus', () => again(true));
-    setInterval(() => document.visibilityState === 'visible' && !this.busy && again(), 20_000);
+    window.addEventListener('focus', () => void ((this.library || this.broken) && this.refresh(true)));
+    void this.#keepOn(REST_EVERY, async () => void ((this.library || this.broken) && (await this.refresh())));
+    void this.#keepOn(FILES_EVERY, async () => void ((this.lists?.counted || this.results) && (await this.#measure())));
     this.library = await service.scan();
     void this.#recovered();
     void this.#told();
@@ -212,22 +247,56 @@ class Store {
     this.#stay();
   }
 
+  /** Does something again and again while someone looks and nothing is being changed. */
+  async #keepOn(every: number, work: () => Promise<void>): Promise<void> {
+    for (let pause = every; ; ) {
+      await wait(pause);
+      if (document.hidden || this.busy) continue;
+      const began = performance.now();
+      await work().catch(() => undefined);
+      pause = Math.min(LONGEST_PAUSE, Math.max(every, 20 * (performance.now() - began)));
+    }
+  }
+
   /** Reads the disk again. Says nothing when nothing changed. */
   async refresh(back = false): Promise<void> {
     try {
       const library = await service.scan(back);
       void this.#recovered();
-      if (JSON.stringify({ ...library, projects: library.projects.map(steady) }) !== JSON.stringify(this.library && { ...this.library, projects: this.library.projects.map(steady) })) {
+      const differs = (but: (project: Project) => Project): boolean => JSON.stringify({ ...library, projects: library.projects.map(but) }) !== JSON.stringify(this.library && { ...this.library, projects: this.library.projects.map(but) });
+      const changed = differs(steady);
+      const due = back || performance.now() - this.#openedAt > OPEN_EVERY;
+      if (changed) {
+        // While Claude works, a conversation grows all the time. What is worked out from everything together waits for more than that.
+        const more = due || differs(calm);
+        await this.#count(library.projects);
         this.library = library;
-        this.round++;
+        if (more) this.round++;
         this.#begin();
       }
-      this.looks++;
       this.broken = '';
+      // Not every change shows in the sums of a project.
+      if (!changed && !due) return;
+      if (due) this.#openedAt = performance.now();
+      this.looks++;
       await this.look();
     } catch (error) {
       this.broken = (error as Error).message;
     }
+  }
+
+  /** The person wants to be sure: every file is asked about again, and everything on screen is read anew. */
+  async renew(): Promise<void> {
+    if (this.renewing === 'reading') return;
+    this.renewing = 'reading';
+    // Often it is done at once, which nobody would see.
+    const [measured] = await Promise.all([this.attempt(() => service.measured(this.projectId ?? undefined, true)), wait(600)]);
+    if (measured) this.#take(measured);
+    this.round++;
+    await this.refresh(true);
+    this.renewing = measured && !this.broken ? 'done' : '';
+    await wait(SAID_FOR);
+    if (this.renewing === 'done') this.renewing = '';
   }
 
   /** Fills the list for the current question and project. */
@@ -237,27 +306,50 @@ class Store {
     else if (this.#before) this.#searched(this.#before);
     const { query, projectId } = this;
     if (query.trim()) {
+      void this.#count();
+      const listed = this.mark ?? '';
       const results = await service.search(query, projectId ?? undefined);
-      if (mine === this.#asked) this.results = results;
+      if (mine === this.#asked) [this.results, this.#listed] = [results, listed];
     } else {
       const show = async (count: boolean): Promise<boolean> => {
         const lists = await service.browse(projectId ?? undefined, count);
         if (mine !== this.#asked) return false;
         this.results = null;
         this.lists = lists;
-        this.measured = lists.measured;
+        this.#take(lists.measured);
         if (this.library) this.library = { ...this.library, projects: lists.projects };
+        this.#listedOf = lists.counted ? projectId : undefined;
+        if (lists.counted) this.#listed = this.mark ?? '';
         return true;
       };
-      // Notes and conversations at once; the scratchpad is counted while they are on screen.
-      if (await show(false)) await show(true);
+      // Notes and conversations at once, then how many files there are. Each file is asked about while all that is on screen.
+      if (this.#listedOf !== projectId && !(await show(false))) return;
+      await this.#count();
+      if (mine === this.#asked) await show(true);
     }
-    if ((query.trim() || projectId) && mine === this.#asked) void this.#measure();
   }
   /** The menu names every project, and a page can be open during a search: their numbers go on, whatever the lists are of. */
   async #measure(): Promise<void> {
-    const measured = await service.measured(this.projectId ?? undefined).catch(() => null);
-    if (measured) this.measured = measured;
+    this.#take(await service.measured(this.projectId ?? undefined));
+    if (this.mark !== null && this.mark !== this.#listed) await this.look();
+  }
+  #take(measured: Record<string, Measured>): void {
+    const next = { ...this.measured, ...measured };
+    if (JSON.stringify(next) !== JSON.stringify(this.measured)) this.measured = next;
+  }
+
+  /** How many files there are in every project nobody has counted yet: first in the one that is looked at, then as they were used. */
+  #count(projects = this.projects): Promise<void> {
+    return (this.#naming ??= this.#countNames(projects).finally(() => ([this.#naming, this.counting] = [null, null])));
+  }
+  async #countNames(projects: Project[]): Promise<void> {
+    const open = this.projectId ?? whereOf(this.view).projectId;
+    const ids = projects.map((one) => one.id).filter((id) => !this.measured[id]).sort((a, b) => Number(b === open) - Number(a === open));
+    for (const [done, id] of ids.entries()) {
+      this.counting = { done, total: ids.length };
+      const found = await service.tally(id).catch(() => null); // Gone since. If not, the next look has it.
+      if (found && !this.measured[id]) this.measured = { ...this.measured, [id]: found };
+    }
   }
 
   project(id: string): Project | undefined {
@@ -492,6 +584,8 @@ class Store {
 
 /** Files are counted later than the rest, which is not a change on disk. */
 const steady = (project: Project): Project => ({ ...project, files: 0, scratchpadBytes: 0 });
+/** The same project, whatever was added to its conversations. */
+const calm = (project: Project): Project => ({ ...steady(project), conversationBytes: 0, lastUsed: 0 });
 
 export const needsHelp = (project: Project): boolean => (project.folderState === 'missing' && project.notes + project.conversations > 0) || project.memoryLink?.broken === true;
 

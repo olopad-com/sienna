@@ -146,7 +146,13 @@ export class Long<R extends LongRow> {
     if (!this.#node || !rows.length || spot !== this.#last) return;
     const { scrollTop } = this.#node;
     this.#top = Math.floor(scrollTop / STEP) * STEP;
-    const [row] = between(this.#tops, scrollTop, scrollTop);
+    // Only a person who scrolls gets something else to hold on to, not rows that fall into place.
+    const held = this.#rowOf.get(spot.key);
+    if (scrollTop >= 1 && held !== undefined && Math.abs(scrollTop - (this.#tops[held] ?? 0) - spot.offset) <= 1) return;
+    let [row] = between(this.#tops, scrollTop, scrollTop);
+    // What is mostly above the edge is not what someone looks at. Should that row get lower, all the others would move.
+    const [top = 0, bottom = 0] = [this.#tops[row], this.#tops[row + 1]];
+    if (row + 1 < rows.length && scrollTop - top > (bottom - top) / 2) row++;
     const one = scrollTop < 1 ? undefined : rows[row];
     // In rows of another length, the picture that was at the top stays the one to hold on to.
     if (!one || !one.stops.includes(spot.key)) spot.key = one ? (one.stops[0] ?? one.key) : '';

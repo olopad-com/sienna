@@ -111,7 +111,12 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
       const full = path.join(folder, entry.name);
       const file = prefix + entry.name;
       if (entry.isDirectory()) {
-        folders.push(() => (options.bundle && isDependencyFolder(entry.name, names) ? bundleUp(full, file) : visit(full, `${file}/`)));
+        folders.push(async () => {
+          if (!options.bundle || !isDependencyFolder(entry.name, names)) return visit(full, `${file}/`);
+          const bundle = await bundleOf(full, file);
+          if (bundle) bundles.push(bundle);
+          else empty.push(file);
+        });
         continue;
       }
       if (!entry.isFile() && !entry.isSymbolicLink()) continue; // sockets, pipes, devices
@@ -127,23 +132,24 @@ export async function walk(root: string, options: { bundle?: boolean } = {}): Pr
     for (const next of folders) await next();
   }
 
-  async function bundleUp(folder: string, file: string): Promise<void> {
-    const inside = await walk(folder);
-    if (![inside.files, inside.empty, inside.closed].some((one) => one.length)) return void empty.push(file);
-    let modified = 0;
-    let bytes = 0;
-    let used = Date.now();
-    for (const entry of inside.files) {
-      bytes += entry.bytes;
-      if (entry.modified > modified) modified = entry.modified;
-      if (entry.used < used) used = entry.used;
-    }
-    // Links are not counted anywhere: npm makes one for every command.
-    bundles.push({ file, path: folder, files: inside.files.filter((one) => one.link === null).length, bytes, modified, used });
-  }
-
   await visit(root, '');
   return { files, bundles, empty, closed };
+}
+
+/** A folder of packages as one entry, or null when there is nothing in it. */
+export async function bundleOf(folder: string, file: string): Promise<Bundle | null> {
+  const inside = await walk(folder);
+  if (![inside.files, inside.empty, inside.closed].some((one) => one.length)) return null;
+  let modified = 0;
+  let bytes = 0;
+  let used = Date.now();
+  for (const entry of inside.files) {
+    bytes += entry.bytes;
+    if (entry.modified > modified) modified = entry.modified;
+    if (entry.used < used) used = entry.used;
+  }
+  // Links are not counted anywhere: npm makes one for every command.
+  return { file, path: folder, files: inside.files.filter((one) => one.link === null).length, bytes, modified, used };
 }
 
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);

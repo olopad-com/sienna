@@ -4,6 +4,7 @@
   import type { Left } from '../shared/api.ts';
   import { LOST, noteKind } from './kinds.ts';
   import Glyph from './parts/Glyph.svelte';
+  import Total from './parts/Total.svelte';
   import Row from './Row.svelte';
   import { read } from './reading-keys.ts';
   import { store, viewOf } from './store.svelte.ts';
@@ -16,18 +17,19 @@
 
   interface Group {
     kind: ItemKind;
-    total: number;
+    /** Null while they are being counted. */
+    total: number | null;
     /** Under one heading each: the kind, or a stretch of time. */
     parts: { name: string; rows: Hit[] }[];
   }
   const plain = (item: Item): Hit => ({ item, before: '', match: '', after: '', count: 0, message: null });
   const groups = $derived.by((): Group[] => {
     const { results, lists, kind, noteType } = store;
-    const list = (of: ItemKind): { total: number; rows: Hit[] } => {
+    const list = (of: ItemKind): { total: number | null; rows: Hit[] } => {
       if (results) return { total: results.totals[of], rows: of === 'note' ? results.notes : of === 'conversation' ? results.conversations : results.files };
       if (!lists) return { total: 0, rows: [] };
       if (of === 'conversation') return { total: lists.conversations.length, rows: lists.conversations.map(plain) };
-      if (of === 'file') return { total: lists.filesTotal ?? Object.values(lists.sorts).reduce((sum, one) => sum + one, 0), rows: lists.files.slice(0, FEW).map(plain) };
+      if (of === 'file') return { total: store.sum?.files ?? null, rows: lists.files.slice(0, FEW).map(plain) };
       const notes = noteType && kind === 'note' ? lists.notes.filter((one) => one.type === noteType) : lists.notes;
       return { total: notes.length, rows: notes.map(plain) };
     };
@@ -41,11 +43,12 @@
       const parts = byPeriod(some.filter((hit) => !isIndex(hit)), (hit) => hit.item.modified);
       if (indexes.length) parts[isIndex(some[0]!) ? 'unshift' : 'push']({ name: 'Read first', rows: indexes });
       return { kind: of, total, parts };
-    }).filter((one) => one.total);
+    }).filter((one) => one.total !== 0);
   });
   const rowsOf = (group: Group): Hit[] => group.parts.flatMap((one) => one.rows);
   const waiting = $derived(!store.results && !store.lists);
-  const counting = $derived(!store.results && store.lists?.filesTotal === null);
+  /** Their number is known sooner than which of them are the newest. */
+  const counting = $derived(!store.results && store.lists?.counted === false);
   const help = $derived(store.searching || store.projectId || store.kind !== 'all' ? [] : store.lost);
   const elsewhere = $derived(store.results ? Object.values(store.results.totals).reduce((sum, one) => sum + one, 0) : 0);
   const isImage = (hit: Hit): boolean => (hit.item as ScratchFile).look === 'image' && hit.item.bytes > 0;
@@ -137,11 +140,11 @@
     <p class="only"><span class="tone k-{noteKind(store.noteType).tone}">{noteKind(store.noteType).word}</span><button class="link small" onclick={() => store.choose('note')}>Show all notes</button></p>
   {/if}
   {#each groups as group (group.kind)}
-    {const rest = $derived(group.total - rowsOf(group).length)}
+    {const rest = $derived((group.total ?? 1) - rowsOf(group).length)}
     {#each group.parts as part, i (part.name)}
       <h2>
         {part.name}
-        {#if store.kind === 'all' || store.searching}<span class="n">{group.total.toLocaleString('en')}</span>{/if}
+        {#if store.kind === 'all' || store.searching}<span class="n"><Total n={group.total} /></span>{/if}
         {#if !i && store.kind === 'all' && rest > 0}<button class="link small" onclick={() => store.choose(group.kind)} aria-label="Show all {TITLES[group.kind].toLowerCase()}">Show all</button>{/if}
       </h2>
       {const pictures = $derived(group.kind === 'file' ? part.rows.filter(isImage) : [])}
@@ -151,13 +154,12 @@
       {#each part.rows as hit (hit.item.path)}
         {#if !pictures.includes(hit)}<Row {hit} left={leftBy(hit.item)} stop={stop === hit.item.path} onclick={() => choose(hit)} />{/if}
       {/each}
+      {#if group.kind === 'file' && counting}{#each { length: Math.min(FEW, group.total ?? FEW) }, i (i)}<div class="wait" style:height="54px" style:margin="0 0 6px"></div>{/each}{/if}
     {/each}
     {#if store.kind !== 'all' && rowsOf(group).length >= shown}<div {@attach more}></div>{/if}
   {/each}
 
-  {#if !waiting && counting && (store.kind === 'file' || !groups.length)}
-    {#each { length: 4 }, i (i)}<div class="wait" style:height="54px" style:margin="0 0 6px"></div>{/each}
-  {:else if !waiting && !groups.length && !help.length}
+  {#if !waiting && !groups.length && !help.length}
     <div class="none">
       {#if store.searching}
         <strong>Nothing found for “{store.query.trim()}”</strong>

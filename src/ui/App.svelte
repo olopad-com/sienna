@@ -2,8 +2,10 @@
   import { tick } from 'svelte';
   import Archive from '@lucide/svelte/icons/archive';
   import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
+  import Check from '@lucide/svelte/icons/check';
   import FolderIcon from '@lucide/svelte/icons/folder';
   import History from '@lucide/svelte/icons/history';
+  import Refresh from '@lucide/svelte/icons/refresh-cw';
   import SearchIcon from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
   import { count } from '../shared/format.ts';
@@ -34,7 +36,15 @@
   const { view } = $derived(store);
   const found = $derived(store.results && store.results.totals.note + store.results.totals.conversation + store.results.totals.file);
   const places = $derived(Object.keys(store.results?.byProject ?? {}).length);
-  const reading = $derived(store.indexed.done < store.indexed.total);
+  /** What is being read, as long as that takes. */
+  const reading = $derived.by(() => {
+    const { counting, lists, sum, indexed, renewing } = store;
+    if (!store.library) return store.broken ? '' : 'looking for projects';
+    if (counting) return `counting files, ${counting.done} of ${count(counting.total, 'project')}`;
+    if (renewing === 'reading') return 'reading everything again';
+    if (lists?.counted === false) return sum?.files ? `looking at ${count(sum.files, 'file')}` : '';
+    return indexed.done < indexed.total ? `reading conversations, ${indexed.done} of ${indexed.total}` : '';
+  });
   const wide = $derived(store.inFiles && view.at === 'files');
   const HINTS = { all: 'Find anything Claude wrote down', note: 'Find a memory note', conversation: 'Find what was said or done', file: 'Find a file by its name' } as const;
 
@@ -62,6 +72,10 @@
     field?.focus();
   }
   function keys(event: KeyboardEvent): void {
+    if (event.key === 'F5' || (event.key.toLowerCase() === 'r' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey)) {
+      event.preventDefault();
+      return void (event.repeat || store.renew());
+    }
     if (event.defaultPrevented || store.viewer) return;
     const typing = event.target instanceof HTMLInputElement;
     // Ctrl+F searches the text that is open, when there is one; it says so by taking the key first.
@@ -96,6 +110,9 @@
       <button class="button quiet update" onclick={() => void store.attempt(() => host.openLink('update'))}><span class="link">Version {store.update.version} is ready</span></button>
     {/if}
     <span class="space"></span>
+    <button class="button quiet icon renew" title="Read everything again (F5)" aria-label="Read everything again" onclick={() => void store.renew()}>
+      {#if store.renewing === 'done'}<Check size={18} color="var(--live)" />{:else}<span class={{ turns: reading !== '' }}><Refresh size={18} /></span>{/if}
+    </button>
     <button class="button quiet" title="Changes" onclick={() => store.open({ at: 'changes' })}><History size={18} /><span class="label">Changes</span></button>
     <button class="button" title="Restore" onclick={() => void store.restore()}><ArchiveRestore size={18} /><span class="label">Restore</span></button>
     <button class="button" title="Back up everything" onclick={() => store.open({ at: 'backup', scope: { kind: 'everything' } })}><Archive size={18} /><span class="label">Back up everything</span></button>
@@ -110,7 +127,7 @@
     <input bind:this={field} bind:value={store.query} oninput={typed} onkeydown={fieldKeys} autofocus aria-label="Search" placeholder={HINTS[store.kind]} />
     <span class="muted small" role="status">
       {#if store.searching && found !== null}{count(found, 'result')}{places > 1 && !store.projectId ? ` in ${places} projects` : ''}{/if}
-      {#if reading}{store.searching ? ' so far, ' : ''}reading conversations, {store.indexed.done} of {store.indexed.total}{/if}
+      {#if reading}{store.searching && found !== null ? ' so far, ' : ''}{reading}{/if}
     </span>
     {#if store.query}<button class="button quiet icon" aria-label="Clear the search" onclick={clear}><X size={18} /></button>
     {:else}<kbd class="muted small" aria-hidden="true">{store.info?.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd>{/if}
@@ -148,6 +165,9 @@
   .name { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; padding: 4px 8px; margin-left: -8px; border-radius: 8px; }
   .name:hover { background: var(--raised); }
   .space { flex: 1; }
+  .renew span { display: grid; }
+  .turns { animation: turn 1.1s linear infinite; }
+  @keyframes turn { to { rotate: 1turn; } }
   .field { flex: none; display: flex; align-items: center; gap: 14px; height: 64px; margin: 4px 20px 16px; padding: 0 14px 0 22px; background: var(--surface); border-radius: 16px; }
   .field:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
   input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; font-size: 21px; letter-spacing: -0.02em; }

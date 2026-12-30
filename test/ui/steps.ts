@@ -50,6 +50,13 @@ export const counted = (o: Opened): Promise<(what: keyof ServiceApi) => Promise<
     return answer(event, method, args);
   });
 }).then(() => (what) => o.app.evaluate((_, what) => (globalThis as { asked?: Record<string, number> }).asked?.[what] ?? 0, what));
+/** The process that reads the disk begins anew and knows nothing yet, as when Sienna is started. */
+export const forgets = (o: Opened): Promise<void> => o.app.evaluate(async ({ app }) => {
+  const old = app.getAppMetrics().find((one) => one.type === 'Utility' && (one.serviceName === 'Sienna files' || one.name === 'Sienna files'));
+  if (!old) throw new Error('No such process');
+  process.kill(old.pid);
+  while (app.getAppMetrics().some((one) => one.pid === old.pid)) await new Promise((resolve) => setTimeout(resolve, 20));
+});
 /** As when the person comes back to the window: Sienna looks at the disk. */
 export const back = (o: Opened): Promise<void> => o.page.evaluate(() => void window.dispatchEvent(new Event('focus')));
 

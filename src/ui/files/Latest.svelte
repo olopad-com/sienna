@@ -4,7 +4,9 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import SearchX from '@lucide/svelte/icons/search-x';
   import X from '@lucide/svelte/icons/x';
-  import type { Folder, ScratchFile } from '../../core/types.ts';
+  import { untrack } from 'svelte';
+  import type { Below, Folder, ScratchFile } from '../../core/types.ts';
+  import type { Marked } from '../../shared/api.ts';
   import { count, formatBytes } from '../../shared/format.ts';
   import { SORTS, type FileSort } from '../../shared/sorts.ts';
   import { service } from '../api.svelte.ts';
@@ -15,7 +17,7 @@
   import { Live } from './live.svelte.ts';
   import { Long, spotOf, type LongRow } from './long.svelte.ts';
   import Name from './Name.svelte';
-  import { beingWritten, exactly, keyOf, sameFiles, sameTitles } from './names.ts';
+  import { beingWritten, exactly, keyOf } from './names.ts';
   import Nothing from './Nothing.svelte';
   import { read } from '../reading-keys.ts';
   import { session } from './session.svelte.ts';
@@ -39,9 +41,8 @@
   const { place } = $derived(folder);
   const { only } = $derived(store.browsing);
   const id = $derived(keyOf(place));
-  const counted = $derived(folder.counted);
   const contains = $derived(session.contains.trim());
-  const live = new Live(() => (void counted, { key: `all ${id} ${only ?? ''} ${contains}`, every: 6000, get: () => service.below(JSON.parse(id), 'all', { only, contains }) }), (a, b) => a.total === b.total && a.packages === b.packages && a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
+  const live = new Live(() => ({ key: `all ${id} ${only ?? ''} ${contains}`, every: 2000, get: (before: Marked<Below> | null) => service.below(JSON.parse(id), 'all', { only, contains }, before?.mark, untrack(() => long.drawn.flatMap(({ row }) => row.stops))) }), (a, b) => a.mark === b.mark);
   const files = $derived(live.value?.files ?? []);
   const sorts = $derived(live.value?.sorts);
   const chips = $derived<Chip<FileSort | 'all'>[]>([
@@ -64,7 +65,7 @@
     ]),
   );
   const open = $derived(store.view.at === 'file' ? files.find((one) => store.isOpen(one))?.path : undefined);
-  const long = new Long<Any>(() => ({ rows, spot: spotOf(live.key), first: open }));
+  const long: Long<Any> = new Long<Any>(() => ({ rows, spot: spotOf(live.key), first: open }));
   $effect(() => {
     if (!beside) long.back();
     else if (open) long.seek(open);
@@ -108,7 +109,7 @@
   <label class="field"><SearchIcon size={16} color="var(--muted)" /><input bind:this={field} bind:value={session.contains} onkeydown={fieldKeys} aria-label="Name contains" placeholder="Name contains" />{#if session.contains}<button aria-label="Clear" onclick={() => { session.contains = ''; field?.focus(); }}><X size={16} /></button>{/if}</label>
 </div>
 
-{#if !live.value || (!live.value.counted && !files.length)}
+{#if !live.value}
   <div class="waiting" aria-label="Opening" aria-busy="true">{#each { length: 9 }, i (i)}<div class="wait"></div>{/each}</div>
 {:else if !files.length}
   {#if contains}<Nothing icon={SearchX} title="No file is called that" text="Every word has to be in its name, or in the name of a folder it is in."><button class="button" onclick={() => (session.contains = '')}>Show all names</button></Nothing>

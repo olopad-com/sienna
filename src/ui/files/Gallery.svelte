@@ -3,7 +3,9 @@
   import FolderTree from '@lucide/svelte/icons/folder-tree';
   import Images from '@lucide/svelte/icons/images';
   import ImageSmall from '@lucide/svelte/icons/image';
+  import { untrack } from 'svelte';
   import type { Below, Folder, Place, ScratchFile } from '../../core/types.ts';
+  import type { Marked } from '../../shared/api.ts';
   import { count } from '../../shared/format.ts';
   import { service } from '../api.svelte.ts';
   import { fileKind, folderKind, type Kind } from '../kinds.ts';
@@ -15,7 +17,7 @@
   import { Live } from './live.svelte.ts';
   import { Long, spotOf, type LongRow } from './long.svelte.ts';
   import Name from './Name.svelte';
-  import { captionOf, exactly, keyOf, sameFiles, sameTitles, typeOf } from './names.ts';
+  import { captionOf, exactly, keyOf, typeOf } from './names.ts';
   import Nothing from './Nothing.svelte';
   import { LARGEST, session, SMALLEST, type Pick } from './session.svelte.ts';
   import { measureFirst, Sizes } from './sizes.svelte.ts';
@@ -51,8 +53,7 @@
 
   const { place } = $derived(folder);
   const id = $derived(keyOf(place));
-  const counted = $derived(folder.counted);
-  const live = new Live(() => (void counted, { key: `media ${id}`, every: 6000, get: () => look(JSON.parse(id)) }), (a, b) => a.counted === b.counted && sameFiles(a.files, b.files) && sameTitles(a.titles, b.titles));
+  const live = new Live(() => ({ key: `media ${id}`, every: 2000, get: (before: Marked<Below> | null) => look(JSON.parse(id), before) }), (a, b) => a.mark === b.mark);
   const sizes: Sizes = new Sizes(() => {
     const [first, end] = long.span;
     return { files, from: rows[first]?.at ?? 0, to: rows[end]?.at ?? files.length, group: rows[first]?.start ?? 0 };
@@ -68,9 +69,10 @@
     return [...Map.groupBy(files, (one) => keyOf(homeOf(one)))].map(([key, files]) => ({ key, place: homeOf(files[0]!), files }));
   }
   const groups = $derived(grouped(pick === 'all' ? all : (looks.get(pick) ?? []), place));
-  async function look(at: Place): Promise<Below> {
-    const below = await service.below(at, 'media');
-    await measureFirst(grouped(below.files, at).flatMap((one) => one.files));
+  async function look(at: Place, before: Marked<Below> | null): Promise<Marked<Below> | null> {
+    const inSight = untrack(() => long.drawn.flatMap(({ row }) => row.stops));
+    const below = await service.below(at, 'media', {}, before?.mark, inSight);
+    if (below) await measureFirst(grouped(below.files, at).flatMap((one) => one.files));
     return below;
   }
   /** In the order they are seen, which is also the order of the viewer. */
@@ -168,7 +170,7 @@
   </div>
 {/if}
 
-{#if !live.value || (!live.value.counted && !all.length)}
+{#if !live.value}
   <div class="waiting" aria-label="Opening" aria-busy="true">{#each [1.6, 0.8, 1.4, 2, 1.2, 1.7, 0.9, 1.5, 1.8, 1.1], i (i)}<div class="wait" style:flex-grow={[1.6, 0.8, 1.4, 2, 1.2, 1.7, 0.9, 1.5, 1.8, 1.1][i]}></div>{/each}</div>
 {:else if !all.length}
   <Nothing icon={Images} title="No pictures here yet" text="Pictures, videos, sounds and PDFs that Claude makes show up here by themselves."><button class="button" onclick={() => store.browse({ show: 'folders' })}><FolderTree size={18} />Show the folders</button></Nothing>

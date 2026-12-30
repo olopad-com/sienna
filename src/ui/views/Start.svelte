@@ -6,7 +6,7 @@
   <div class="page">
     <h1>Sienna can’t read Claude Code’s files</h1>
     <p class="soft">{store.broken}</p>
-    <button class="button primary" onclick={() => void store.refresh()}>Try again</button>
+    <button class="button primary" onclick={() => void store.refresh(true)}>Try again</button>
   </div>
 {:else if store.library && !store.projects.length}
   <div class="page">

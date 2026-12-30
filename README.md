@@ -14,6 +14,7 @@ Sienna shows you what is there, and makes it follow your project.
 - **Read it properly.** Formatted notes that link to each other, and conversations with Claude's steps folded away and your own messages one key apart.
 - **Browse the files.** Folders as they are on the disk, a gallery of every picture, video, sound and PDF, and the latest files of all projects by kind and by name.
 - **See when files expire.** Files, conversations and projects say from when on they can be deleted by themselves, and by what, where that can be known. Sort the files by that, and what goes next is on top.
+- **See what happens now.** Lists, numbers and the gallery follow the disk by themselves within a few seconds, also with tens of thousands of files.
 - **Follow a log while it is written.** New lines appear by themselves, and wait below when you scroll up. Errors and warnings are counted and one click away. Files of a hundred megabytes open at once, because they are read in parts. CSV opens as a table.
 - **Reconnect a renamed project.** Sienna notices when a project's folder is gone, suggests where it went, and moves notes, conversations, scratchpad and folder settings to the new place.
 - **Start a new project from an old one.** Copy what Claude knows, or let two folders share one memory.

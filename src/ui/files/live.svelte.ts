@@ -12,8 +12,11 @@ export interface Question<T> {
   key: string;
   /** Milliseconds between two looks. */
   every: number;
-  get: () => Promise<T>;
+  /** `before`: the last answer. Null when that still holds. */
+  get: (before: T | null) => Promise<T | null>;
 }
+
+const LONGEST_PAUSE = 10_000;
 
 /** Asks the disk again and again while the window is looked at, and changes only when the answer did. */
 export class Live<T> {
@@ -25,7 +28,8 @@ export class Live<T> {
   constructor(ask: () => Question<T> | null, same: (a: T, b: T) => boolean) {
     $effect(() => {
       const question = ask();
-      void store.round;
+      // At once when there are other files than before, so that all numbers on screen agree.
+      void [store.round, store.mark];
       if (question) return untrack(() => this.#follow(question, same));
     });
   }
@@ -45,9 +49,10 @@ export class Live<T> {
     const look = async (): Promise<void> => {
       const began = performance.now();
       try {
-        const value = await get();
+        const before = (answers.get(key) as T | undefined) ?? null;
+        const value = (await get(before)) ?? before;
         if (over) return;
-        if (this.key !== key || this.value === null || !same(this.value, value)) this.#show(key, value);
+        if (value !== null && (this.key !== key || this.value === null || !same(this.value, value))) this.#show(key, value);
       } catch (error) {
         if (over) return;
         answers.delete(key);
@@ -55,7 +60,7 @@ export class Live<T> {
       }
       clearTimeout(late);
       // A folder that takes long to read is read less often.
-      again(every + 10 * (performance.now() - began));
+      again(Math.min(LONGEST_PAUSE, every + 4 * (performance.now() - began)));
     };
     void look();
     return () => {

@@ -9,6 +9,7 @@
   import type { ItemKind } from '../core/types.ts';
   import { SORTS } from '../shared/sorts.ts';
   import { noteKind, NOTE_TYPES, SORT_KINDS, TALK, type Kind as Look } from './kinds.ts';
+  import Total from './parts/Total.svelte';
   import { needsHelp, store, TOP, type Kind } from './store.svelte.ts';
 
   const KINDS: { kind: Kind; label: string; icon: Look['icon'] }[] = [
@@ -16,13 +17,13 @@
   ];
   const totals = $derived.by((): Record<Kind, number | null> => {
     const { results, lists } = store;
-    const one = store.searching && results ? results.totals : lists && { note: lists.notes.length, conversation: lists.conversations.length, file: lists.filesTotal };
+    const one = store.searching && results ? results.totals : lists && { note: lists.notes.length, conversation: lists.conversations.length, file: store.sum?.files ?? null };
     return one ? { all: one.file === null ? null : one.note + one.conversation + one.file, ...one } : { all: null, note: null, conversation: null, file: null };
   });
 
   interface Part {
     look: Look;
-    total: number;
+    total: number | null;
     chosen: boolean;
     choose: () => void;
   }
@@ -35,9 +36,10 @@
       return NOTE_TYPES.map((type) => ({ look: noteKind(type), total: count(type), chosen: noteType === type, choose: () => store.choose('note', noteType === type ? null : type) }));
     }
     if (kind !== 'file') return [];
-    return SORTS.filter((sort) => lists.sorts[sort] || sort !== 'other').map((sort) => {
+    const sorts = store.sum?.sorts;
+    return SORTS.filter((sort) => sorts?.[sort] || sort !== 'other').map((sort) => {
       const change = sort === 'media' ? ({ show: 'gallery', only: null } as const) : ({ show: 'latest', only: sort } as const);
-      return { look: SORT_KINDS[sort], total: lists.sorts[sort], chosen: browsing.show === change.show && browsing.only === change.only, choose: () => store.browse({ ...change, place: { ...TOP, projectId: store.projectId } }) };
+      return { look: SORT_KINDS[sort], total: sorts?.[sort] ?? null, chosen: browsing.show === change.show && browsing.only === change.only, choose: () => store.browse({ ...change, place: { ...TOP, projectId: store.projectId } }) };
     });
   });
   const inPart = $derived(parts.some((one) => one.chosen));
@@ -49,7 +51,7 @@
     const one = store.project(id);
     if (!one) return 0;
     const sizes: Record<ItemKind, number | null> = { note: one.notes, conversation: one.conversations, file: store.measured[id]?.files ?? null };
-    return kind === 'all' ? one.notes + one.conversations + (sizes.file ?? 0) : sizes[kind];
+    return kind !== 'all' ? sizes[kind] : sizes.file === null ? null : one.notes + one.conversations + sizes.file;
   };
 </script>
 
@@ -57,11 +59,11 @@
   <ul>
     {#each KINDS as { kind, label, icon: Icon } (kind)}
       <li>
-        <button class={['row', { part: inPart && store.kind === kind }]} aria-current={store.kind === kind} onclick={() => store.choose(kind)}><Icon size={18} /><span>{label}</span><span class="n">{totals[kind]?.toLocaleString('en') ?? ''}</span></button>
+        <button class={['row', { part: inPart && store.kind === kind }]} aria-current={store.kind === kind} onclick={() => store.choose(kind)}><Icon size={18} /><span>{label}</span><span class="n"><Total n={totals[kind]} /></span></button>
         {#if store.kind === kind && parts.length}
           <ul class="parts">
             {#each parts as { look, total, chosen, choose } (look.word)}
-              <li><button class="row k-{look.tone}" aria-current={chosen} disabled={!total && !chosen} onclick={choose}><span class="tone"><look.icon size={16} /></span><span class="one-line">{look.word}</span><span class="n">{total.toLocaleString('en')}</span></button></li>
+              <li><button class="row k-{look.tone}" aria-current={chosen} disabled={total === 0 && !chosen} onclick={choose}><span class="tone"><look.icon size={16} /></span><span class="one-line">{look.word}</span><span class="n"><Total n={total} /></span></button></li>
             {/each}
           </ul>
         {/if}
@@ -80,7 +82,7 @@
           {:else}<span class="folder"><FolderIcon size={18} /></span>{/if}
           <span class="one-line">{store.name(project.id)}</span>
           {#if project.running.length}<span class="dot" title="Open in Claude Code now"><span class="hidden">Open in Claude Code now</span></span>{/if}
-          <span class="n">{size(project.id, store.kind)?.toLocaleString('en') ?? ''}</span>
+          <span class="n"><Total n={size(project.id, store.kind)} /></span>
         </button>
       </li>
     {/each}

@@ -464,12 +464,8 @@ const scenarios: Scenario[] = [
     await o.app.evaluate(({ ipcMain }) => {
       const { _invokeHandlers: all } = ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, method: string, args: unknown[]) => Promise<unknown>> };
       const answer = all.get('service')!;
-      let failed = false;
-      all.set('service', async (event, method, args) => {
-        if (method !== 'scan' || failed) return answer(event, method, args);
-        failed = true;
-        return { ok: false, error: 'The disk is asleep.' };
-      });
+      // Until the person says so: Sienna also tries again by itself, every few seconds.
+      all.set('service', async (event, method, args) => (method !== 'scan' || args[0] ? answer(event, method, args) : { ok: false, error: 'The disk is asleep.' }));
     });
     await o.page.reload();
     await heading(o, /can’t read Claude Code’s files/).waitFor();
