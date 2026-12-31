@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { folderOf, readConfig } from './config-file.ts';
 import { clearing, DAY, keeping, type Clearing, type Keeping } from './expiry.ts';
-import { exists, isFolder, linkChain, listFolder, lookOf, walk } from './files.ts';
+import { exists, isFolder, isUnfinished, linkChain, listFolder, lookOf, walk } from './files.ts';
 import { tally, Tree, type Tally } from './tree.ts';
 import { pickFolder, suggestFolders } from './find-folder.ts';
 import { allowed, anyCase, findLocations, folderName, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName, type Locations } from './paths.ts';
@@ -141,7 +141,7 @@ export class ClaudeLibrary {
     ]);
     const known = Object.keys(config.projects ?? {}).map(folderOf);
     // `<project>.<hash>` folders only hold files saved from connectors; they are not projects.
-    const ids = entries.filter((entry) => entry.isDirectory() && !/\.[0-9a-f]{16}$/.test(entry.name)).map((entry) => entry.name);
+    const ids = entries.filter((entry) => entry.isDirectory() && !/\.[0-9a-f]{16}$/.test(entry.name) && !isUnfinished(entry.name)).map((entry) => entry.name);
     const projects = (await Promise.all(ids.map((id) => this.#readProject(id, known)))).filter((project) => project !== null);
     this.#dropGone(); // Claude Code deletes old conversations by itself.
 

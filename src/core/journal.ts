@@ -13,7 +13,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { changeConfig, sameKey, withLock, type FolderSettings } from './config-file.ts';
 import { copyTranscript } from './copy-transcript.ts';
-import { asRaw, canRead, copy, decode, editRaw, encode, freeName, isFolder, isOwners, linkFolder, listFolder, makeFolder, move, orIfMissing, OWNER, present, remove, removeEmptyFolders, removeIfEmpty, rename, replaceWith, sameContent, samePlace, settle, unfinished, walk, writeWhole, type LeaveOut, type Seen } from './files.ts';
+import { asRaw, canRead, copy, decode, editRaw, encode, freeName, isFolder, isOwners, isUnfinished, linkFolder, listFolder, makeFolder, move, orIfMissing, OWNER, present, remove, removeEmptyFolders, removeIfEmpty, rename, replaceWith, sameContent, samePlace, settle, unfinished, walk, writeWhole, type LeaveOut, type Seen } from './files.ts';
 import { inWords } from './in-words.ts';
 import { anyCase, SESSION_ID } from './paths.ts';
 import type { Activity, Recovered, Undone } from './types.ts';
@@ -662,7 +662,10 @@ export class Change {
       await this.#openUp(to, (one | OWNER) === (other | OWNER) ? one & other : other);
       if (!isOwners(one)) await fsp.chmod(from, one | OWNER);
       // The list of notes comes last, when the notes it names are there.
-      for (const name of (await fsp.readdir(from)).sort((a, b) => Number(a === INDEX) - Number(b === INDEX))) await this.#giveBack(path.join(from, name), path.join(to, name));
+      for (const name of (await fsp.readdir(from)).sort((a, b) => Number(a === INDEX) - Number(b === INDEX))) {
+        if (isUnfinished(name)) await remove(path.join(from, name)); // Left when this was cut off. All of it is already back.
+        else await this.#giveBack(path.join(from, name), path.join(to, name));
+      }
       return void (await removeIfEmpty(from));
     }
     if (newer.isSymbolicLink() && older.isSymbolicLink() && (await fsp.readlink(from)) === (await fsp.readlink(to))) return fsp.unlink(from);

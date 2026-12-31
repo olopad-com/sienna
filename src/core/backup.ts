@@ -20,7 +20,7 @@ import yazl from 'yazl';
 import { mergeMemory } from './carry.ts';
 import { writeTranscript } from './copy-transcript.ts';
 import { keyFor, mergeSettings, readConfig, settingsOf, shareableSettings, withoutShareable, type FolderSettings } from './config-file.ts';
-import { asFiled, exists, freeName, isFile, isFolder, isGone, isOpen, linkChain, rename, samePlace, settle, settleFolder, walk } from './files.ts';
+import { asFiled, exists, freeName, isFile, isFolder, isGone, isOpen, linkChain, remove, rename, samePlace, settle, settleFolder, walk } from './files.ts';
 import { copyIds, type Change, type Journal } from './journal.ts';
 import { statNow, type ClaudeLibrary } from './library.ts';
 import { anyCase, isInside, memoryRoot, oneDrive, SESSION_ID, shortScratchpadName } from './paths.ts';
@@ -650,7 +650,7 @@ export async function restore(library: ClaudeLibrary, journal: Journal, request:
     if (got.length) change.header.title = got.length === 1 ? `${got[0]?.name} restored` : `${got.length} projects restored`;
     else if (request.personal) change.header.title = 'Personal settings restored';
     title = change.header.title;
-    await fsp.rm(incoming, { recursive: true, force: true });
+    await remove(incoming);
   }, folders);
   for (const one of folders) library.remember(one);
   library.forget();

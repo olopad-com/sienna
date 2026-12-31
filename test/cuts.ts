@@ -21,17 +21,17 @@ import { Journal } from '../src/core/journal.ts';
 import { folderName } from '../src/core/paths.ts';
 import type { CarryRequest, Outcome } from '../src/core/types.ts';
 
-const cut = { count: 0, at: Infinity, off: false };
+const cut = { count: 0, at: Infinity, off: false, done: [] as [string, string][] };
 let apart: string | null = null;
 const operations = ['rename', 'rm', 'cp', 'mkdir', 'writeFile', 'appendFile', 'unlink', 'symlink', 'rmdir', 'utimes', 'chmod'] as const;
 for (const name of operations) {
   const real = fsp[name] as (...args: unknown[]) => Promise<unknown>;
   Object.assign(fsp, { [name]: async (...args: unknown[]) => {
     cut.count++;
+    if (cut.at === Infinity) cut.done.push([name, String(args[0])]);
     if (cut.count === cut.at || (cut.off && cut.count > cut.at)) {
       // A lock that stays is given up after ten seconds. Nobody has to wait for them here.
       if (name === 'rmdir' && String(args[0]).endsWith('.lock')) fs.utimesSync(String(args[0]), 0, 0);
-      if (name === 'rm') halve(String(args[0]));
       throw Object.assign(new Error(`stopped at ${name}`), { code: 'EIO' });
     }
     const [there, here] = args.map((one) => apart !== null && String(one).startsWith(apart));
@@ -39,16 +39,17 @@ for (const name of operations) {
     return real(...args);
   } });
 }
-/** Deleting a folder takes a while, and is most often stopped in the middle of it. */
-function halve(folder: string): void {
-  const files = fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(folder, { withFileTypes: true, recursive: true }).filter((one) => !one.isDirectory()) : [];
-  for (const one of files.slice(0, files.length / 2)) {
-    try {
-      fs.unlinkSync(path.join(one.parentPath, one.name));
-    } catch {
-      // It lies in a folder that is read-only.
-    }
+/** Where to stop. A folder is deleted one by one, and the first, the middle and the last of it tell as much as all. */
+function stopsIn(done: [string, string][]): number[] {
+  const stops: number[] = [];
+  for (let last = done.length - 1; last >= 0; ) {
+    const [name, folder] = done[last]!;
+    let first = last;
+    while (name === 'rmdir' && first > 0 && ['unlink', 'rmdir'].includes(done[first - 1]![0]) && done[first - 1]![1].startsWith(folder + path.sep)) first--;
+    stops.push(...new Set([last, (first + last) >> 1, first]));
+    last = first - 1;
   }
+  return stops.reverse().map((one) => one + 1);
 }
 // Waiting for the disk helps when the power fails, which nothing here can tell. On a slow disk it would take most of the time.
 const handle = await fsp.open(import.meta.filename);
@@ -147,20 +148,20 @@ async function checkWentOn(b: Used, after: Record<string, string>, modes: Record
   }
 }
 
-/** One attempt. Without `at` nothing is stopped, and it returns how many operations the change and its undo take. */
-async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise<Record<What, number>> {
+/** One attempt. Without `at` nothing is stopped, and it returns where the change and its undo can be. */
+async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise<Record<What, number[]>> {
   const wentOn = kind.includes('went on') && what === 'undo';
   const last = (used ??= await anew());
   const b: Bench = { ...last, library: await openLibrary(last), journal: new Journal(path.dirname(last.journal.folder)) };
   const change = (): Promise<Outcome> => kinds[kind]!(b);
-  const counts = { change: 0, undo: 0 };
+  const stops: Record<What, number[]> = { change: [], undo: [] };
   apart = kind.includes('far') ? b.temp : null;
   const stopped = async (name: What, work: () => Promise<unknown>): Promise<void> => {
-    Object.assign(cut, { count: 0, at, off });
+    Object.assign(cut, { count: 0, at, off, done: [] });
     await work().catch((error: unknown) => {
       if (at === Infinity) throw error;
     });
-    counts[name] = cut.count;
+    stops[name] = stopsIn(cut.done);
     Object.assign(cut, { at: Infinity, off: false });
   };
   try {
@@ -186,14 +187,14 @@ async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise
       await checkWentOn(last, after, modes);
       used = null;
       await last.end();
-      return counts;
+      return stops;
     }
     assert.deepEqual(after, last.before);
     assert.deepEqual(modes, last.modes);
     // All is as it was. Without these leftovers, and with the settings in their old order, it is so to the letter.
     for (const extra of [...left.map((name) => path.join(b.root, name)), path.dirname(b.journal.folder)]) await remove(extra);
     await fsp.writeFile(b.library.at.configFile, last.settings);
-    return counts;
+    return stops;
   } catch (error) {
     Object.assign(cut, { at: Infinity, off: false });
     used = null;
@@ -204,7 +205,7 @@ async function attempt({ kind, what, at = Infinity, off = false }: Job): Promise
 
 if (process.send) {
   // One of several that work through the list side by side: the stopping is done for a whole process.
-  process.on('message', (job: Job) => void attempt(job).then((counts) => process.send?.({ counts }), (error: Error) => process.send?.({ error: error.message })));
+  process.on('message', (job: Job) => void attempt(job).then((stops) => process.send?.({ stops }), (error: Error) => process.send?.({ error: error.message })));
   process.on('disconnect', () => void used?.end());
   process.send({ ready: true });
 } else {
@@ -212,7 +213,7 @@ if (process.send) {
   const started = Date.now();
   const [only] = process.argv.slice(2);
   const jobs: Job[] = Object.keys(kinds).filter((kind) => !only || kind === only).map((kind) => ({ kind, what: 'undo' }));
-  const stops = Object.fromEntries(jobs.map(({ kind }) => [kind, 0]));
+  const stopped = Object.fromEntries(jobs.map(({ kind }) => [kind, 0]));
   let counting = jobs.length;
   let failed = jobs.length ? 0 : 1;
   const idle: (() => void)[] = [];
@@ -223,23 +224,23 @@ if (process.send) {
   };
   await Promise.all(Array.from({ length: os.availableParallelism() }, async () => {
     const child = fork(import.meta.filename);
-    const answer = (): Promise<{ counts?: Record<What, number>; error?: string }> => new Promise((resolve) => {
+    const answer = (): Promise<{ stops?: Record<What, number[]>; error?: string }> => new Promise((resolve) => {
       const gone = (): void => resolve({ error: 'its process ended' });
       child.once('exit', gone).once('message', (value) => {
         child.off('exit', gone);
-        resolve(value as { counts?: Record<What, number>; error?: string });
+        resolve(value as { stops?: Record<What, number[]>; error?: string });
       });
     });
     await answer();
     for (let job = await next(); job; job = await next()) {
       child.send(job);
-      const { counts, error } = await answer();
+      const { stops, error } = await answer();
       if (error !== undefined) console.log(`FAILED ${job.kind}, ${job.what}${job.at ? `, stopped at operation ${job.at}${job.off ? ' for good' : ''}` : ''}: ${error}`);
       if (error !== undefined) failed++;
-      if (job.at) stops[job.kind]!++;
+      if (job.at) stopped[job.kind]!++;
       else {
         // Up to the undo, there is no difference to the same kind without it.
-        for (const what of job.kind.includes('went on') ? ['undo'] as const : ['change', 'undo'] as const) for (const off of [false, true]) for (let at = 1; at <= (counts?.[what] ?? 0); at++) jobs.push({ kind: job.kind, what, at, off });
+        for (const what of job.kind.includes('went on') ? ['undo'] as const : ['change', 'undo'] as const) for (const off of [false, true]) for (const at of stops?.[what] ?? []) jobs.push({ kind: job.kind, what, at, off });
         counting--;
         for (const go of idle.splice(0)) go();
       }
@@ -247,7 +248,7 @@ if (process.send) {
     }
     if (child.connected) child.disconnect();
   }));
-  for (const [kind, count] of Object.entries(stops)) console.log(`${kind}: stopped ${count} times`);
+  for (const [kind, count] of Object.entries(stopped)) console.log(`${kind}: stopped ${count} times`);
   console.log(failed || jobs.length ? `${failed + jobs.length} FAILED` : `All put back, in ${((Date.now() - started) / 1000).toFixed(0)} s`);
   process.exitCode = failed || jobs.length ? 1 : 0;
 }

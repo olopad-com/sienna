@@ -213,15 +213,14 @@ export async function replaceWith(source: string, file: string): Promise<void> {
 
 /**
  * Deletes a file or folder, also one that holds read-only folders, as package
- * caches do. What is in use may be free in a moment. Node's own way of trying
- * again does so in every folder on the way there, which can take hours.
+ * caches do. What is in use may be free in a moment.
  */
 export async function remove(target: string): Promise<void> {
   const until = Date.now() + 2500;
   let unlocked = false;
   for (let pause = 50; ; pause *= 2) {
     try {
-      return await fsp.rm(target, { recursive: true, force: true });
+      return await erase(Buffer.from(path.toNamespacedPath(target)));
     } catch (error) {
       if (isGone(error) && !(await present(target))) return; // A file lies where its folder should be.
       const refused = ['EACCES', 'EPERM'].includes(codeOf(error));
@@ -235,6 +234,29 @@ export async function remove(target: string): Promise<void> {
     }
   }
 }
+
+/**
+ * Stops at the first thing that can't be deleted, and nothing goes on once it returns. Node's own `rm` says that it failed and then deletes the rest
+ * all the same, while the caller already puts back what is missing: files that were still there a moment ago would be lost. The names are bytes,
+ * because on Linux not every one is text.
+ */
+async function erase(target: Buffer): Promise<void> {
+  const stat = await fsp.lstat(target).catch(orIfMissing(null));
+  if (!stat) return;
+  if (!stat.isDirectory()) return fsp.unlink(target).catch(orIfMissing(undefined));
+  const names = await fsp.readdir(target, { encoding: 'buffer' }).catch(async (error: unknown) => {
+    // An empty one can go although nobody may look into it.
+    await fsp.rmdir(target).catch(() => Promise.reject(error as Error));
+    return [];
+  });
+  for (let i = 0; i < names.length; i += 32) {
+    const done = await Promise.allSettled(names.slice(i, i + 32).map((name) => erase(Buffer.concat([target, SEPARATOR, name]))));
+    const failed = done.find((one) => one.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  await fsp.rmdir(target).catch(orIfMissing(undefined));
+}
+const SEPARATOR = Buffer.from(path.sep);
 
 /** Whether its owner may look into a folder, and put things in and take them out. */
 export const isOwners = (mode: number): boolean => process.platform === 'win32' || (mode & OWNER) === OWNER;
@@ -279,8 +301,10 @@ export function unfinished(to: string): string {
   const name = path.basename(to);
   // A name has room for 255 bytes, and some use all of it.
   const short = Buffer.byteLength(name) > 240 ? createHash('sha256').update(name).digest('hex') : name;
-  return path.join(path.dirname(to), `${short}.sienna-part`);
+  return path.join(path.dirname(to), `${short}${PART}`);
 }
+const PART = '.sienna-part';
+export const isUnfinished = (name: string): boolean => name.endsWith(PART);
 
 /** Folders Sienna makes hold conversations or lie in the shared temp folder, so nobody else may look inside. */
 export async function makeFolder(folder: string): Promise<void> {
@@ -357,14 +381,28 @@ export async function move(from: string, to: string): Promise<void> {
     await remove(part);
     throw error;
   }
+  const many = (await fsp.lstat(from)).isDirectory();
   try {
-    await remove(from);
+    await discard(from, many);
   } catch (error) {
-    // Some of it is not ours to delete: give back what is already gone.
-    await fillIn(to, from);
-    await remove(to);
+    // Some of it is in use, or not ours to delete: give back what is already gone.
+    if (!many) await fillIn(to, from);
+    else if (!(await present(from))) {
+      await fillIn(to, unfinished(from));
+      await renameOpened(unfinished(from), from);
+    }
+    await discard(to, many);
     throw Object.assign(new Error(`${from} can’t be moved, because part of it can’t be deleted (${codeOf(error)}).`), { code: codeOf(error) });
   }
+}
+
+/** Deletes a folder under another name: when that is cut off, what is left of it is not taken for the whole. */
+async function discard(target: string, many: boolean): Promise<void> {
+  if (!many) return remove(target);
+  const going = unfinished(target);
+  await remove(going);
+  await renameOpened(target, going);
+  await remove(going);
 }
 
 /** `plan.md` becomes `plan-2.md` when there is another one. */

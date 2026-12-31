@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { isDependencyFolder, lastUsed, lookOf } from './files.ts';
+import { isDependencyFolder, isUnfinished, lastUsed, lookOf } from './files.ts';
 import { imageSize, type Size } from './image-size.ts';
 import { isSecret } from '../shared/secrets.ts';
 import { countFiles, countSorts, sortOf, weigh, type Weight } from '../shared/sorts.ts';
@@ -261,7 +261,7 @@ export const mayRead = (file: ScratchFile): boolean => !file.bundle && file.link
 
 function read(folder: string): fs.Dirent[] | null {
   try {
-    return fs.readdirSync(folder, { withFileTypes: true }).filter((one) => !one.name.endsWith('.sienna-part'));
+    return fs.readdirSync(folder, { withFileTypes: true }).filter((one) => !isUnfinished(one.name));
   } catch {
     return null;
   }

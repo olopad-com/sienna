@@ -610,22 +610,35 @@ test('what can’t be deleted on another drive is given back completely', { skip
   await fsp.symlink('host-1234', path.join(pad, 'locked', 'SingletonLock'));
   await b.look();
   const before = await snapshot(b.root);
-  const { rename, rm } = fsp;
-  t.after(() => Object.assign(fsp, { rename, rm }));
+  const real = { ...fsp };
+  t.after(() => Object.assign(fsp, real));
   const far = (file: unknown): boolean => String(file).startsWith(b.temp);
+  let code = '';
   fsp.rename = async (from, to) => {
     if (far(from) !== far(to)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
-    return rename(from, to);
+    if (far(from) && code === 'EBUSY') throw Object.assign(new Error(code), { code }); // On Windows, a folder with an open file in it.
+    return real.rename(from, to);
   };
   fsp.rm = async (file, options) => {
-    if (!far(file) || String(file).endsWith('.sienna-part')) return rm(file, options);
-    for (const entry of await fsp.readdir(String(file), { recursive: true, withFileTypes: true })) if (!entry.isDirectory() && !entry.parentPath.includes('locked')) await rm(path.join(entry.parentPath, entry.name));
-    throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    assert.equal(options?.recursive, undefined, 'Node goes on deleting after it has said that it failed');
+    return real.rm(file, options);
   };
-  await assert.rejects(removeItem(b.library, b.journal, id, 'project'), /can’t be deleted/);
-  Object.assign(fsp, { rename, rm });
-  assert.deepEqual(await snapshot(b.root), before);
-  assert.deepEqual(await b.journal.list(), []);
+  // The drive is slow. What it is still deleting when it refuses something must not be lost.
+  fsp.unlink = async (file) => {
+    if (far(file) && code === 'EBUSY') assert.fail('nothing is deleted when that is known before');
+    if (far(file) && String(file).endsWith('theirs.txt')) throw Object.assign(new Error(code), { code });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return real.unlink(file);
+  };
+  for (code of ['EACCES', 'EIO', 'EBUSY']) {
+    await assert.rejects(removeItem(b.library, b.journal, id, 'project'), new RegExp(`can’t be deleted \\(${code}`));
+    const after = await snapshot(b.root);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(await snapshot(b.root), after, 'nothing goes on behind its back');
+    assert.deepEqual(after, before);
+    assert.deepEqual(await b.journal.list(), []);
+  }
+  Object.assign(fsp, real);
 });
 
 test('undoing a copy also takes out a scratchpad that is read-only', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
@@ -913,16 +926,16 @@ test('a change that fails leaves nothing behind but what others wrote meanwhile'
 test('forgetting that is cut off goes on at the next start, and never leaves half a change to undo', async (t) => {
   const b = await bench(t);
   const activityId = (await removeItem(b.library, b.journal, folderName(b.code('tide-clock')), 'project')).activityId!;
-  const { rm } = fsp;
-  t.after(() => (fsp.rm = rm));
-  fsp.rm = async (file, options) => {
-    if (String(file).includes(activityId)) throw Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'rm' });
-    return rm(file, options);
+  const { unlink } = fsp;
+  t.after(() => (fsp.unlink = unlink));
+  fsp.unlink = async (file) => {
+    if (String(file).includes(activityId)) throw Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'unlink' });
+    return unlink(file);
   };
   await assert.rejects(b.journal.forget(activityId), /Some of its files are still there\. Sienna deletes them the next time it starts/);
   assert.deepEqual(await b.journal.list(), []);
   assert.equal((await activity(b)).length, 1);
-  fsp.rm = rm;
+  fsp.unlink = unlink;
   assert.deepEqual(await recover(b.library, b.journal), []);
   assert.deepEqual(await activity(b), []);
 });
@@ -1000,26 +1013,49 @@ test('a note that is not UTF-8 keeps every byte when its folder is updated, and 
   assert.deepEqual(await fsp.readFile(path.join(memory(b, from), 'old.md')), Buffer.concat([old, Buffer.from([0xfc, 0x0a])]));
 });
 
+test('deleting that fails is over when it says so', async (t) => {
+  const b = await bench(t);
+  const folder = path.join(b.root, 'a');
+  for (let i = 0; i < 60; i++) {
+    await fsp.mkdir(path.join(folder, `${i % 6}`, 'in'), { recursive: true });
+    await fsp.writeFile(path.join(folder, `${i % 6}`, 'in', `${i}.txt`), 'x');
+  }
+  const { unlink } = fsp;
+  t.after(() => (fsp.unlink = unlink));
+  // Refused at once, while the others take their time.
+  fsp.unlink = async (file) => {
+    if (String(file).endsWith('31.txt')) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return unlink(file);
+  };
+  await assert.rejects(remove(folder), /EIO/);
+  const left = await snapshot(folder);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(await snapshot(folder), left);
+  fsp.unlink = unlink;
+});
+
 test('what is in use is given up after a moment, however deep it lies', async (t) => {
   const b = await bench(t);
   const deep = path.join(b.root, 'a', 'b', 'c', 'd');
-  await fsp.mkdir(deep, { recursive: true });
-  await fsp.writeFile(path.join(deep, 'held.txt'), 'x');
-  const { rm } = fsp;
-  t.after(() => (fsp.rm = rm));
+  const { unlink } = fsp;
+  t.after(() => (fsp.unlink = unlink));
   let tries = 0;
-  fsp.rm = async (file, options) => {
-    assert.equal(options?.maxRetries, undefined, 'Node tries again in every folder on the way');
+  fsp.unlink = async (file) => {
     if (++tries < 4) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
-    return rm(file, options);
+    return unlink(file);
   };
-  await remove(path.join(b.root, 'a'));
-  assert.equal(await there(deep), false);
-  tries = -Infinity;
-  const started = Date.now();
-  await assert.rejects(remove(path.join(b.root, 'a')), /EBUSY/);
-  assert.ok(Date.now() - started < 5000);
-  fsp.rm = rm;
+  for (const isFree of [true, false]) {
+    await fsp.mkdir(deep, { recursive: true });
+    await fsp.writeFile(path.join(deep, 'held.txt'), 'x');
+    tries = isFree ? 0 : -Infinity;
+    const started = Date.now();
+    if (isFree) await remove(path.join(b.root, 'a'));
+    else await assert.rejects(remove(path.join(b.root, 'a')), /EBUSY/);
+    assert.ok(Date.now() - started < 5000);
+    assert.equal(await there(deep), !isFree);
+  }
+  fsp.unlink = unlink;
 });
 
 test('two conversations that can’t be read are a failed comparison, not the end of Sienna', async (t) => {
