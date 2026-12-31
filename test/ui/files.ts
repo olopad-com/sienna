@@ -965,6 +965,40 @@ export const fileScenarios: Scenario[] = [
     await fsp.writeFile(log, lines(200_001, 110_000));
     await until('what it says now', async () => (await seen(o)).first.includes('line 200001 '));
   }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'long.log'), lines(1, 100_000)) }],
+  ['a computer that draws late loses neither the place in a log nor a turn of the wheel', async (o) => {
+    const first = async (): Promise<number> => Number(/line (\d+)/.exec((await seen(o, REST)).first)?.[1]);
+    const box = o.page.locator('main .cm-scroller');
+    await inTide(o);
+    // Longer than it takes to look at the file again, and shorter than the wheel turns.
+    for (const [late, turns] of [[1300, 1], [150, 8]] as const) {
+      await row(o, 'compare.csv').click();
+      await row(o, 'long.log').click();
+      await until('its end', async () => (await seen(o)).last.includes('line 100000 '));
+      await over(o);
+      await o.page.mouse.wheel(0, -200);
+      await seen(o, REST); // It scrolls a moment after the turn.
+      // Just before the part above it is fetched.
+      await box.evaluate((el) => void (el.scrollTop = el.clientHeight * 3 + 100));
+      const [start, height] = [await first(), await box.evaluate((el) => el.scrollHeight)];
+      await o.page.evaluate((late) => {
+        const { requestAnimationFrame: soon } = window;
+        Object.assign(window, { soon });
+        window.requestAnimationFrame = (then) => window.setTimeout(() => soon(then), late);
+      }, late);
+      for (let i = 0; i < turns; i++) {
+        await o.page.mouse.wheel(0, -220);
+        await o.page.waitForTimeout(40);
+      }
+      await until('the part above it', async () => (await box.evaluate((el) => el.scrollHeight)) > height * 1.5);
+      await o.page.waitForTimeout(late * 2);
+      await o.page.evaluate(() => void Object.assign(window, { requestAnimationFrame: (window as unknown as { soon: typeof requestAnimationFrame }).soon }));
+      const now = await first();
+      // In a narrow window a line takes two rows.
+      const right = start - (turns * 220) / (await box.locator('.cm-line').first().evaluate((el) => el.getBoundingClientRect().height));
+      assert.ok(Math.abs(now - right) <= 1.5, `${turns} turns, drawn ${late} ms late: from line ${start} to ${now}, not ${right}`);
+      assert.ok((await box.evaluate((el) => el.scrollHeight)) < height * 2.2, 'only one more part is loaded');
+    }
+  }, { prepare: async (sample) => fsp.writeFile(path.join(await pads({ sample }, 'tide-clock'), 'long.log'), lines(1, 100_000)) }],
   ['lines of JSON grow formatted, and new lines are counted from what was there', async (o) => {
     const pad = await pads(o, 'tide-clock');
     await inTide(o);

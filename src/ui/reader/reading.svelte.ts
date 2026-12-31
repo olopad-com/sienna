@@ -267,7 +267,7 @@ export class Reading {
     this.#waited = this.#waits;
     this.view.dispatch({ changes: change, effects: [...effects, this.#foundNow(), setWaiting.of(this.#waited)] });
     // On its own: together with a change the editor takes a place for one in the text as it was before, and cuts it off at its end.
-    if (place) this.view.dispatch({ effects: place });
+    if (place) this.#putBack(place);
     const { doc } = this.view.state;
     [this.from, this.to, this.before] = [this.#stretch.from, this.#stretch.to, before];
     this.shown = doc.lines - (doc.line(doc.lines).length ? 0 : 1);
@@ -323,7 +323,7 @@ export class Reading {
     }
     this.#show([{ from, to: doc.length, insert: text }], effects, this.before);
     if (cut.length) this.#cutStart(cut);
-    if (scrolled) this.view.dispatch({ effects: snapshot(-cut.length) });
+    if (scrolled) this.#putBack(snapshot(-cut.length));
     // What was there before and is only loaded now is not new.
     if (scrolled && !this.added) this.#base = this.before + this.shown;
     if (!this.following) this.added = Math.max(0, this.before + this.shown - this.#base);
@@ -363,15 +363,33 @@ export class Reading {
   }
   /** Remembers which line is at the top, to put it back there once the text above it has changed by so much. */
   get snapshot(): (by: number) => StateEffect<unknown> {
-    const now = this.view.scrollSnapshot();
+    const now = this.#here();
     // The editor's own way of moving it along would leave the first line where new text is put in front of it.
     return (by) => now.map({ empty: false, mapPos: (at: number) => Math.max(0, at + by) } as unknown as ChangeDesc) ?? now;
+  }
+
+  /**
+   * At once, not in the next frame, which a slow computer draws late. Until then the text stands somewhere else: a turn of the wheel would be lost,
+   * and one more part would be fetched and put in front of the wrong line.
+   */
+  #putBack(place: StateEffect<unknown>): void {
+    this.view.dispatch({ effects: place });
+    this.#settle();
+  }
+  /** Lets the editor go now where it was told to go in the next frame. It does so before it answers a question about heights. */
+  #settle(): void {
+    this.view.elementAtHeight(0);
+  }
+  /** Where the person is, or is on the way to. */
+  #here(): ReturnType<EditorView['scrollSnapshot']> {
+    this.#settle();
+    return this.view.scrollSnapshot();
   }
 
   #place: ReturnType<EditorView['scrollSnapshot']> | null = null;
   /** Keeps the place of someone who reads while lines come in. It is taken anew only after scrolling: what is lost in rounding would add up, and the text would creep away. */
   #stay(): StateEffect<unknown> {
-    const now = this.view.scrollSnapshot();
+    const now = this.#here();
     const [old, { range, yMargin, xMargin }] = [this.#place?.value, now.value];
     if (this.#place && old?.range.head === range.head && old.xMargin === xMargin && Math.abs(old.yMargin - yMargin) <= 1) return this.#place;
     return (this.#place = now);
@@ -501,7 +519,7 @@ export class Reading {
   /** The line at the top stays, by its text when that is still there, by its number otherwise. */
   #keepPlace(old: string, now: string): StateEffect<unknown> {
     const { doc } = this.view.state;
-    const top = this.view.scrollSnapshot().value.range.head;
+    const top = this.#here().value.range.head;
     let same = 0;
     while (same < old.length && same < now.length && old.charCodeAt(same) === now.charCodeAt(same)) same++;
     let end = 0;
