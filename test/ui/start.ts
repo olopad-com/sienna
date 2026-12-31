@@ -25,11 +25,11 @@ export async function reach(address: string): Promise<{ browser: Browser; page: 
   return { browser, page };
 }
 
-export async function start(binary: string, data: string, env: Record<string, string | undefined>): Promise<Started> {
+export async function start(binary: string, data: string, env: Record<string, string | undefined>, more: string[] = []): Promise<Started> {
   // Set by VS Code's terminal, and it would turn Electron into plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...inherited } = process.env;
   await fsp.rm(path.join(data, 'DevToolsActivePort'), { force: true });
-  const child = spawn(binary, ['--remote-debugging-port=0', ...(process.platform === 'linux' ? ['--ozone-platform=headless', '--ozone-override-screen-size=2600,1500'] : [])], { env: { ...inherited, ...env, SIENNA_DATA: data }, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(binary, ['--remote-debugging-port=0', ...(process.platform === 'linux' ? ['--ozone-platform=headless', '--ozone-override-screen-size=2600,1500'] : []), ...more], { env: { ...inherited, ...env, SIENNA_DATA: data }, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   let over = '';
   child.stderr.on('data', (chunk: Buffer) => (said += chunk.toString()));

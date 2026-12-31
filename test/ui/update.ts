@@ -80,6 +80,11 @@ async function fresh(name: string, preferences = {}): Promise<{ binary: string; 
   asked.length = 0;
   const env = { ...sample.env, XDG_CACHE_HOME: path.join(home, 'cache') };
   if (windows) {
+    // Windows lets only one installer of Sienna run at a time.
+    const since = Date.now();
+    if (runs('Sienna-Setup')) console.log('       the installer before is still there');
+    await until('the installer before is done', () => !runs('Sienna-Setup') && !runs('Sienna.exe'));
+    if (Date.now() - since > 1000) console.log(`       gone after ${((Date.now() - since) / 1000).toFixed(1)} s`);
     execFileSync(older, ['/S']);
     await until('it is installed', () => fs.existsSync(path.join(installed, 'Sienna.exe')));
     return { binary: path.join(installed, 'Sienna.exe'), data, env };
@@ -93,7 +98,16 @@ const titleOf = async ({ page }: Pick<Started, 'page'>): Promise<string> => {
   return (await page.locator('main h1').textContent()) ?? '';
 };
 const same = async (a: string, b: string): Promise<boolean> => (await fsp.readFile(a)).equals(await fsp.readFile(b));
-const versionInstalled = (): string => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${path.join(installed, 'Sienna.exe')}').VersionInfo.ProductVersion`], { encoding: 'utf8' }).trim();
+/** Whether a program runs whose name begins like this. */
+const runs = (name: string): boolean => execFileSync('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8' }).includes(`"${name}`);
+/** Nothing while it is being replaced. */
+const versionInstalled = (): string => {
+  try {
+    return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${path.join(installed, 'Sienna.exe')}').VersionInfo.ProductVersion`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+};
 
 const steps: [string, () => Promise<void>][] = [
   ['the button at the top brings the new version, and opens it', async () => {
@@ -108,11 +122,13 @@ const steps: [string, () => Promise<void>][] = [
     console.log(`       ${asked.length} requests, ${(sent / 1e6).toFixed(1)} of ${(full / 1e6).toFixed(1)} MB downloaded`);
     assert.ok(sent < full / 2, 'only what changed is downloaded');
     const before = await listensAt(data);
+    const clicked = Date.now();
     await sienna.page.getByRole('button', { name: 'Restart to update' }).click().catch(() => undefined); // It can be gone before the click is over.
     assert.equal(await sienna.ended, 'it ended with 0');
     if (windows) {
       await until('the new version is installed', () => versionInstalled().startsWith(newer));
-      await until('it is opened again', () => execFileSync('tasklist', { encoding: 'utf8' }).includes('Sienna.exe'));
+      await until('it is opened again', () => runs('Sienna.exe'));
+      console.log(`       opened again ${((Date.now() - clicked) / 1000).toFixed(1)} s after the click`);
       execFileSync('taskkill', ['/F', '/IM', 'Sienna.exe']);
       return;
     }
@@ -175,7 +191,8 @@ if (!windows) steps.push(['a version that can’t be put in place leaves the old
   const { binary, data, env } = await fresh('Other.AppImage');
   // As when Sienna was unpacked, or installed as .deb, and is started from the terminal of an editor that is an AppImage.
   const folder = path.join(packed, 'older', process.arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked');
-  sienna = await start(path.join(folder, 'sienna'), data, { ...env, APPIMAGE: binary, APPDIR: path.dirname(binary) });
+  // Unpacked by hand, it has no sandbox where the system wants an administrator to allow that. An AppImage sees to it by itself.
+  sienna = await start(path.join(folder, 'sienna'), data, { ...env, APPIMAGE: binary, APPDIR: path.dirname(binary) }, ['--no-sandbox']);
   await titleOf(sienna);
   await sienna.page.getByText(`Version ${newer} is available.`).waitFor();
   await sienna.page.evaluate(() => window.close()).catch(() => undefined);

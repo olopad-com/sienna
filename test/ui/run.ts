@@ -497,9 +497,9 @@ const scenarios: Scenario[] = [
     await update({ itself: false, state: 'newer', version: '9.8.7' });
     await o.page.getByRole('checkbox', { name: /^Look for new versions/ }).waitFor();
     await status.getByRole('button', { name: 'Open the download page' }).waitFor();
-    await o.app.evaluate(({ shell }) => void (shell.openExternal = (url) => Promise.resolve(void (process.title = url))));
+    await o.app.evaluate(({ shell }) => void (shell.openExternal = (url) => Promise.resolve(void ((globalThis as { went?: string }).went = url))));
     await top.getByRole('button', { name: 'Version 9.8.7 is available' }).click();
-    await until('the page with the new version opens', async () => (await o.app.evaluate(() => process.title)) === 'https://github.com/olopad-com/sienna/releases/latest');
+    await until('the page with the new version opens', async () => (await o.app.evaluate(() => (globalThis as { went?: string }).went)) === 'https://github.com/olopad-com/sienna/releases/latest');
     await update({ itself: true, state: 'ready', version: '9.8.7' });
     const gone = o.app.waitForEvent('close');
     await top.getByRole('button', { name: 'Restart to update' }).click().catch(() => undefined); // It can be gone before the click is over.

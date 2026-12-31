@@ -1,6 +1,6 @@
 # Builds Sienna for every system and puts the files in a draft release.
-# `npm run release` starts it with a tag such as v1.0.0. By hand it only tests and builds. While the repository is private, every minute counts against
-# what the organisation has free, on macOS ten times as much as on Linux. So by hand it does what no other computer can do, or a part of that:
+# `npm run release` starts it with a tag such as v1.0.0. By hand it only tests and builds, all of it or a part. That is
+# free as long as the repository is public. In a private one every minute counts, on macOS ten times as much as on Linux.
 #   gh workflow run release.yml -f system=windows -f checks=ui -f scenario='closing the window'
 name: Release
 
