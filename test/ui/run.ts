@@ -477,6 +477,34 @@ const scenarios: Scenario[] = [
     await o.page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await nav(o, /^postcards 4/).waitFor();
   }],
+  ['a newer version is offered at the top, and explained where Sienna tells about itself', async (o) => {
+    const top = o.page.getByRole('banner');
+    const update = (now: object): Promise<void> => o.app.evaluate(({ BrowserWindow }, now) => BrowserWindow.getAllWindows()[0]?.webContents.send('event:update', now), now);
+    const status = o.page.locator('.stands');
+    await button(o, 'Sienna').click();
+    await status.getByText('Sienna hasn’t looked for a new version since it was opened.').waitFor();
+    await status.getByRole('button', { name: 'Look now' }).click();
+    await status.getByText('Sienna couldn’t find out whether there is a new version.').waitFor(); // This one was never packaged.
+    await status.getByRole('button', { name: 'Try again' }).waitFor();
+    await update({ itself: true, state: 'loading', version: '9.8.7', percent: 43 });
+    await status.getByText('Downloading version 9.8.7, 43% so far').waitFor();
+    assert.equal(await status.getByRole('button').count() + (await top.locator('.update').count()), 0, 'nothing to do while it is downloaded');
+    await update({ itself: true, state: 'ready', version: '9.8.7', percent: 100 });
+    await status.getByText('Version 9.8.7 is ready. Sienna installs it when you close it.').waitFor();
+    await o.page.getByRole('checkbox', { name: /^Keep Sienna up to date/ }).uncheck({ force: true });
+    await status.getByText('Version 9.8.7 is ready.', { exact: true }).waitFor();
+    assert.equal(JSON.parse(await fsp.readFile(path.join(o.root, 'app-data', 'preferences.json'), 'utf8')).checkForUpdates, false);
+    await update({ itself: false, state: 'newer', version: '9.8.7' });
+    await o.page.getByRole('checkbox', { name: /^Look for new versions/ }).waitFor();
+    await status.getByRole('button', { name: 'Open the download page' }).waitFor();
+    await o.app.evaluate(({ shell }) => void (shell.openExternal = (url) => Promise.resolve(void (process.title = url))));
+    await top.getByRole('button', { name: 'Version 9.8.7 is available' }).click();
+    await until('the page with the new version opens', async () => (await o.app.evaluate(() => process.title)) === 'https://github.com/olopad-com/sienna/releases/latest');
+    await update({ itself: true, state: 'ready', version: '9.8.7' });
+    const gone = o.app.waitForEvent('close');
+    await top.getByRole('button', { name: 'Restart to update' }).click().catch(() => undefined); // It can be gone before the click is over.
+    await gone;
+  }],
   ['nothing sticks out in the smallest window', async (o) => {
     const fits = async (where: string): Promise<void> => {
       await o.page.waitForTimeout(120);
@@ -612,6 +640,17 @@ const scenarios: Scenario[] = [
     await told.getByRole('button', { name: 'Close' }).click();
     await told.waitFor({ state: 'detached' });
     assert.equal(await there(path.join(o.root, 'app-data', 'ended.json')), false, 'it is told once');
+  }, { prepare: muchToBackUp(60) }],
+  ['restarting for an update asks first, too, while files are being changed', async (o) => {
+    await o.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('event:update', { itself: true, state: 'ready', version: '9.8.7' }));
+    await button(o, 'Back up everything').click();
+    await o.answer(path.join(o.root, 'big.sienna'));
+    await button(o, 'Save backup').click();
+    await o.page.getByRole('progressbar').waitFor();
+    await button(o, 'Restart to update').click();
+    await o.page.getByRole('dialog', { name: 'Sienna isn’t finished yet' }).getByRole('button', { name: 'Keep it open' }).click();
+    await heading(o, 'Backup saved and checked').waitFor();
+    await button(o, 'Restart to update').waitFor();
   }, { prepare: muchToBackUp(60) }],
   ['what ends while the window asks whether to close is shown in it', async (o) => {
     await button(o, 'Back up everything').click();

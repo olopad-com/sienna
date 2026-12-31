@@ -33,12 +33,15 @@ Sienna shows you what is there, and makes it follow your project.
 
 From the [latest release](https://github.com/olopad-com/sienna/releases/latest):
 
-| System | File | How to start it |
-| --- | --- | --- |
-| Windows 10 or 11 | `Sienna-…-windows-x64.exe` or `-arm64.exe` | Double-click. There is nothing to install. |
-| macOS 13 or later | `Sienna-…-mac.dmg` | Drag Sienna into Applications. |
-| Ubuntu, Debian | `Sienna-…-linux-amd64.deb` or `-arm64.deb` | `sudo apt install ./Sienna-…-linux-amd64.deb` |
-| Other Linux | `Sienna-…-linux-x86_64.AppImage` or `-arm64.AppImage` | Make it executable, then double-click. |
+| System | File | How to start it | New versions |
+| --- | --- | --- | --- |
+| Windows 10 or 11 | `Sienna-Setup-…-windows-x64.exe` or `-arm64.exe` | Double-click. It installs Sienna for you alone, without an administrator, and opens it. | By themselves |
+| Windows, without installing | `Sienna-Portable-…-windows-x64.exe` or `-arm64.exe` | Double-click. | Sienna tells you |
+| macOS 13 or later | `Sienna-…-mac.dmg` | Drag Sienna into Applications. | Sienna tells you |
+| Ubuntu, Debian | `Sienna-…-linux-amd64.deb` or `-arm64.deb` | `sudo apt install ./Sienna-…-linux-amd64.deb` | Sienna tells you |
+| Other Linux | `Sienna-…-linux-x86_64.AppImage` or `-arm64.AppImage` | Make it executable, then double-click. | By themselves |
+
+**By themselves** means: Sienna looks when it opens and once a day, downloads what changed, and puts it in place when you close it. *Restart to update* at the top does it at once. An AppImage takes the new version's name, unless you gave it a name without a version, such as `Sienna.AppImage`. What is new is in the [changelog](CHANGELOG.md).
 
 **The first start shows a warning on Windows and macOS**, because Sienna is not signed with a paid certificate.
 
@@ -65,7 +68,7 @@ A change that takes longer shows how far it is, on every page. If you close the 
 - **A backup is not encrypted.** It holds your conversations as they are. Your Claude login is never in it, but keys you typed into a conversation or into MCP settings are. It is an ordinary zip file with another ending.
 - **Only restore settings from your own backups.** MCP servers, allowed tools and personal settings can start programs. Sienna shows what they would run, and leaves them out unless you tick the box.
 - **Old paths inside conversations stay as they were.** After a move, a conversation may still mention the previous folder. It can be resumed all the same.
-- **Privacy.** Nothing leaves your computer. Once a day Sienna asks GitHub for the latest version number; you can switch that off by clicking the name at the top left.
+- **Privacy.** Nothing leaves your computer. Sienna uses the internet only for new versions of itself: it asks GitHub when it opens and once a day, without anything that would tell your computer from another. You can switch that off by clicking the name at the top left.
 
 How Claude Code files all this, and how we checked it: [docs/how-claude-stores-things.md](docs/how-claude-stores-things.md).
 
@@ -88,7 +91,18 @@ The interface font, [Switzer](https://www.fontshare.com/fonts/switzer), is not i
 | Moving, copying, restoring, undo | `npm test`, and `npm run test:electron` in Electron's own Node |
 | Every change and undo, stopped at each single step | `npm run test:cuts` |
 | The window, driven like a person would | `npm run build && npm run test:ui` |
+| An older Sienna updates itself | `npm run build && npm run test:update` |
 | The real Claude Code finds what Sienna moved | `npm run test:cli` (needs `claude`, but no account) |
+
+### Make a new version
+
+Write what is new under `## Next` in [CHANGELOG.md](CHANGELOG.md), and commit it. Then:
+
+```sh
+npm run release              # 1.0.0 becomes 1.0.1; or: npm run release -- minor, major, 1.2.3
+```
+
+That gives the version its number, commits, tags and pushes. GitHub then tests and packages it for the three systems and puts everything in a draft release. Nobody gets it until you publish that draft; from then on every Sienna finds it.
 
 ---
 

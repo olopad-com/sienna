@@ -106,8 +106,10 @@
 <div class={['app', { mac: store.info?.platform === 'darwin' }]}>
   <header>
     <button class="name" onclick={() => store.open({ at: 'about' })} title="About Sienna"><Mark />Sienna</button>
-    {#if store.update}
-      <button class="button quiet update" onclick={() => void store.attempt(() => host.openLink('update'))}><span class="link">Version {store.update.version} is ready</span></button>
+    {#if store.update.state === 'ready'}
+      <button class="button quiet update" title="Close Sienna and open it again as version {store.update.version}" onclick={() => void store.attempt(() => host.restart())}><span class="link">Restart to update</span></button>
+    {:else if store.update.state === 'newer'}
+      <button class="button quiet update" title="Open the download page" onclick={() => void store.attempt(() => host.openLink('update'))}><span class="link">Version {store.update.version} is available</span></button>
     {/if}
     <span class="space"></span>
     <button class="button quiet icon renew" title="Read everything again (F5)" aria-label="Read everything again" onclick={() => void store.renew()}>

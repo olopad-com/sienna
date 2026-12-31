@@ -1,5 +1,5 @@
 # Builds Sienna for every system and puts the files in a draft release.
-# Start it by pushing a tag such as v1.0.0, or by hand to only test and build. While the repository is private, every minute counts against
+# `npm run release` starts it with a tag such as v1.0.0. By hand it only tests and builds. While the repository is private, every minute counts against
 # what the organisation has free, on macOS ten times as much as on Linux. So by hand it does what no other computer can do, or a part of that:
 #   gh workflow run release.yml -f system=windows -f checks=ui -f scenario='closing the window'
 name: Release
@@ -15,7 +15,7 @@ on:
         options: [windows and macos, windows, macos, linux, all]
         default: windows and macos
       checks:
-        description: What to run, of types unit electron cuts ui package
+        description: What to run, of types unit electron cuts ui package update
         default: unit ui package
       scenario:
         description: Of the window tests (ui), only those with this in their name
@@ -25,7 +25,7 @@ permissions:
 
 env:
   # A tag has no inputs, and then everything runs.
-  CHECKS: ${{ inputs.checks || 'types unit electron cuts ui package' }}
+  CHECKS: ${{ inputs.checks || 'types unit electron cuts ui package update' }}
 
 jobs:
   build:
@@ -38,11 +38,14 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - name: Every check asked for exists
-        run: for one in $CHECKS; do [[ " types unit electron cuts ui package " == *" $one "* ]] || { echo "::error::There is no check called $one"; exit 1; }; done
+        run: for one in $CHECKS; do [[ " types unit electron cuts ui package update " == *" $one "* ]] || { echo "::error::There is no check called $one"; exit 1; }; done
       # The usual temp folder is on drive C:, where waiting for the disk takes ten times longer than on the drive of this one.
       - if: runner.os == 'Windows'
         run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
+      - name: The tag and package.json say the same version
+        if: github.event_name == 'push'
+        run: '[ "$GITHUB_REF_NAME" = "v$(node -p "require(''./package.json'').version")" ]'
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - id: install
@@ -80,6 +83,10 @@ jobs:
           esac
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         timeout-minutes: 5
+      # An older Sienna becomes a newer one by itself. On macOS none does.
+      - run: npm run test:update
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(env.CHECKS, 'update') && runner.os != 'macOS' }}
+        timeout-minutes: 15
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -98,6 +105,8 @@ jobs:
             release/*.dmg
             release/*.deb
             release/*.AppImage
+            release/*.blockmap
+            release/latest*.yml
           if-no-files-found: error
           retention-days: 3 # A release takes them at once. Kept longer, they fill what is free.
 
@@ -112,7 +121,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { path: files, merge-multiple: true }
-      - run: cd files && sha256sum * > SHA256SUMS.txt
-      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --title "Sienna ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+      # Without these, no Sienna would hear of the new version.
+      - run: cd files && ls -l && ls latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml
+      - run: cd files && sha256sum *.exe *.dmg *.deb *.AppImage > SHA256SUMS.txt
+      - run: node scripts/release.mjs --notes "${GITHUB_REF_NAME#v}" > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --title "Sienna ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

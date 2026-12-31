@@ -10,7 +10,8 @@ import type { Outcome } from '../core/types.ts';
 import type { Answer, Ended, Host } from '../shared/api.ts';
 import { isSecret } from '../shared/secrets.ts';
 import { announce, serve } from './files.ts';
-import { DOWNLOADS, findUpdate, readStored, store } from './update.ts';
+import { changePreferences, readPreferences } from './preferences.ts';
+import { DOWNLOADS, install, keepUpToDate, look, update, want } from './update.ts';
 
 const HERE = __dirname;
 const GROUND = '#0B0D10';
@@ -23,7 +24,7 @@ app.setName('Sienna');
 if (process.env.SIENNA_DATA) app.setPath('userData', process.env.SIENNA_DATA);
 if (!app.requestSingleInstanceLock()) app.exit();
 app.on('second-instance', () => {
-  leaving = false;
+  leaving = '';
   if (!window) return openWindow();
   if (window.isMinimized()) window.restore();
   window.focus();
@@ -38,8 +39,8 @@ const waiting = new Map<number, Waiting>();
 /** Requests that change files. Sienna stays alive for them, also after its window is closed. */
 const CHANGES = new Set(['carry', 'remove', 'restore', 'undo', 'forget', 'backup', 'exportConversation']);
 const changes = (): Waiting[] => [...waiting.values()].filter((one) => CHANGES.has(one.method));
-/** To be quit as soon as the window is closed and nothing is being changed any more. */
-let leaving = false;
+/** To be quit as soon as the window is closed and nothing is being changed any more. With `restart` it comes back as the new version. */
+let leaving: '' | 'quit' | 'restart' = '';
 const heard = ({ page }: Waiting): boolean => window?.webContents.id === page;
 
 /** How changes ended that nobody was there to hear of. Kept on disk for the next start. */
@@ -112,15 +113,15 @@ const documents = (): string => {
 
 const host: Host = {
   async info() {
-    const { checkForUpdates, quiet } = await readStored();
-    return { version: app.getVersion(), platform: process.platform as 'linux', dataFolder: app.getPath('userData'), preferences: { checkForUpdates, quiet } };
+    return { version: app.getVersion(), platform: process.platform as 'linux', dataFolder: app.getPath('userData'), preferences: await readPreferences() };
   },
   async setPreferences(change) {
     const next: { checkForUpdates?: boolean; quiet?: string[] } = {};
     if (typeof change.checkForUpdates === 'boolean') next.checkForUpdates = change.checkForUpdates;
     if (Array.isArray(change.quiet)) next.quiet = change.quiet.map(String);
-    const { checkForUpdates, quiet } = await store(next);
-    return { checkForUpdates, quiet };
+    const preferences = await changePreferences(next);
+    want(preferences.checkForUpdates);
+    return preferences;
   },
   async earlier() {
     const all = ended();
@@ -130,9 +131,21 @@ const host: Host = {
   },
   async close(sure) {
     if (sure) window?.close();
-    else asked = leaving = false;
+    else {
+      asked = false;
+      leaving = '';
+    }
   },
-  update: findUpdate,
+  async update() {
+    return update();
+  },
+  async lookForUpdate() {
+    void look();
+  },
+  async restart() {
+    leaving = 'restart';
+    app.quit();
+  },
   chooseFolder: (title, start) => choose({ title, buttonLabel: 'Choose this folder', ...(start && fs.existsSync(start) ? { defaultPath: start } : {}), properties: ['openDirectory', 'createDirectory'] }),
   chooseBackup: () => choose({ title: 'Choose a backup', filters: FILTERS.backup, properties: ['openFile'] }),
   async saveAs(name, kind) {
@@ -262,17 +275,19 @@ void app.whenReady().then(() => {
   Menu.setApplicationMenu(menu());
   service = startService();
   openWindow();
+  void readPreferences().then(({ checkForUpdates }) => keepUpToDate(checkForUpdates, (now) => window?.webContents.send('event:update', now)));
   app.on('activate', () => {
-    leaving = false;
+    leaving = '';
     if (!window) openWindow();
   });
 });
 app.on('before-quit', (event) => {
   if (!changes().length) return;
   event.preventDefault();
-  leaving = true;
+  leaving ||= 'quit';
   window?.close();
 });
+app.on('quit', (_event, code) => void (code === 0 && install(leaving === 'restart')));
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

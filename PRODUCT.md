@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Electron desktop app, chosen by the owner: one codebase, double-click to run on Windows, Linux and macOS, no installer and no runtime to install. The interface is web technology inside the Electron window.
+Electron desktop app, chosen by the owner: one codebase, double-click to run on Windows, Linux and macOS, no runtime to install. On Windows there is an installer that needs no administrator, and one file that runs without being installed. The interface is web technology inside the Electron window.
 
 ## Users
 
@@ -41,7 +41,7 @@ It understands how Claude Code files things: the path-to-name rule, sub-folder p
 - Never include login credentials in a backup.
 - Never change a project that has a running session without saying so.
 - Every change must be recoverable: a safety copy first, and the system trash instead of deletion.
-- Works offline, no telemetry, no account. The only network request is a once-a-day check for a newer version against GitHub Releases, as in OloPort, and it can be switched off.
+- Works offline, no telemetry, no account. The only thing it uses the network for is a newer version of itself from GitHub Releases, as in OloPDF: it looks at the start and once a day, and where it can, it downloads and installs it. That can be switched off.
 - Windows and macOS builds are produced but, for now, not run on real machines (owner's decision: local only).
 
 ## Brand Commitments

@@ -1,5 +1,5 @@
 import type { BackupScope, Conversation, FileRef, Item, ItemKind, Library, Outcome, Place, Progress, Project, ScratchFile, SearchResult } from '../core/types.ts';
-import type { AppInfo } from '../shared/api.ts';
+import type { AppInfo, Update } from '../shared/api.ts';
 import { added, NOTHING, sortOf, type FileSort, type Measured } from '../shared/sorts.ts';
 import { host, on, service } from './api.svelte.ts';
 import { labels, shorter, tidy } from './words.ts';
@@ -132,7 +132,7 @@ class Store {
   watched = $state(0);
   #closing = false;
   indexed = $state.raw({ done: 0, total: 0 });
-  update = $state.raw<{ version: string } | null>(null);
+  update = $state.raw<Update>({ itself: false, state: 'idle' });
   /** Goes up whenever what is on disk has changed. */
   round = $state(0);
   /** Goes up with every look at the disk. What is open is then compared with its own file: not every change shows in the sums of its project. */
@@ -197,7 +197,8 @@ class Store {
         yes: 'Close the window', run: () => host.close(true), no: 'Keep it open', refuse: () => this.#stay(),
       };
     });
-    this.info = await host.info();
+    on('update', (update) => (this.update = update));
+    [this.info, this.update] = await Promise.all([host.info(), host.update()]);
     // From the start, also when the first look fails or counting takes long.
     window.addEventListener('focus', () => void ((this.library || this.broken) && this.refresh(true)));
     void this.#keepOn(REST_EVERY, async () => void ((this.library || this.broken) && (await this.refresh())));
@@ -207,7 +208,6 @@ class Store {
     void this.#told();
     this.#begin();
     await this.look();
-    void host.update().then((found) => (this.update = found), () => undefined);
   }
 
   /** The first page: the project that needs help, or the one used last. Someone new has none until Claude Code is used. */

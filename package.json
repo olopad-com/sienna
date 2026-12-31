@@ -22,7 +22,9 @@
     "test:cuts": "node --import tsx test/cuts.ts",
     "test:cli": "node --import tsx test/cli/verify.ts",
     "test:ui": "node --import tsx test/ui/run.ts",
-    "dist": "npm run build && electron-builder --publish never"
+    "test:update": "node --import tsx test/ui/update.ts",
+    "dist": "npm run build && electron-builder --publish never",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -47,6 +49,7 @@
     "@types/yazl": "^3.3.1",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "electron-updater": "6.8.12",
     "esbuild": "^0.28.2",
     "markdown-it": "^15.2.1",
     "playwright-core": "^1.66.1",

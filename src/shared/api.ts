@@ -76,6 +76,16 @@ export interface Preferences {
   quiet: string[];
 }
 
+export interface Update {
+  /** Sienna downloads and installs it. Otherwise the person does, from the page. */
+  itself: boolean;
+  /** `loading` and `ready` are for a copy that replaces itself, `newer` for the others. */
+  state: 'idle' | 'looking' | 'latest' | 'loading' | 'ready' | 'newer' | 'failed';
+  /** The newer one, once it is known. */
+  version?: string | undefined;
+  percent?: number | undefined;
+}
+
 export interface AppInfo {
   version: string;
   platform: 'linux' | 'darwin' | 'win32';
@@ -94,8 +104,12 @@ export interface HostApi {
   earlier(): { running: boolean; ended: Ended[] };
   /** The answer to `closing`. */
   close(sure: boolean): void;
-  /** The newer version, or null. Asks GitHub at most once a day. */
-  update(): { version: string } | null;
+  /** How it stands with a newer version. What changes is told as `update`. */
+  update(): Update;
+  /** Looks now, also when Sienna isn't meant to by itself. */
+  lookForUpdate(): void;
+  /** Quits, and comes back as the version that was downloaded. */
+  restart(): void;
   chooseFolder(title: string, start?: string): string | null;
   chooseBackup(): string | null;
   saveAs(name: string, kind: 'backup' | 'markdown' | 'any'): string | null;
@@ -120,6 +134,7 @@ export interface Events {
   indexed: { done: number; total: number };
   /** The person wants to close the window while files are being changed. */
   closing: null;
+  update: Update;
   /** There is something new to ask `earlier` about. */
   ended: null;
   /** Escape was pressed, wherever in the window. A PDF keeps its keys from the page around it. */

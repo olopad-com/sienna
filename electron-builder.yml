@@ -8,6 +8,7 @@ asar: true
 # The newer AppImage format starts without the old FUSE library, which Ubuntu no longer installs.
 toolsets: { appimage: 1.0.3 }
 electronLanguages: [en-US]
+# Where an installed Sienna looks for a newer one. The files get there with .github/workflows/release.yml, not from here.
 publish: { provider: github, owner: olopad-com, repo: sienna, releaseType: draft }
 electronFuses:
   runAsNode: false
@@ -24,11 +25,18 @@ linux:
   icon: build/icon.png
   artifactName: Sienna-${version}-linux-${arch}.${ext}
 win:
-  target: [{ target: portable, arch: [x64, arm64] }]
+  target: [{ target: nsis, arch: [x64, arm64] }, { target: portable, arch: [x64, arm64] }]
   icon: build/icon.png
-  artifactName: Sienna-${version}-windows-${arch}.${ext}
-# One file for each kind of processor, without a third that holds both.
-portable: { buildUniversalInstaller: false }
+# Both make one file for each kind of processor, without a third that holds both. The updater picks its own by the name.
+nsis:
+  # For this person only, so neither the installation nor an update asks for an administrator.
+  oneClick: true
+  perMachine: false
+  buildUniversalInstaller: false
+  artifactName: Sienna-Setup-${version}-windows-${arch}.${ext}
+portable:
+  buildUniversalInstaller: false
+  artifactName: Sienna-Portable-${version}-windows-${arch}.${ext}
 mac:
   target: [{ target: dmg, arch: [universal] }]
   category: public.app-category.developer-tools

@@ -286,6 +286,9 @@ A number is right or not there. As long as part of it is unknown, a small bar th
 
 Everything on screen follows the disk by itself within a few seconds. The sign of two arrows at the top reads everything again for whoever wants to be sure, as F5 and Ctrl+R do. It turns as long as anything is being read, also when nobody pressed it, and shows a green check mark for a moment when that is done.
 
+### A newer version
+It never interrupts. While it is downloaded only the page about Sienna says so, with how far it is. Then one line in the accent colour appears beside the name, *Restart to update*, and stays until somebody wants it; closing Sienna does the same. Where Sienna can't replace itself, the line says which version there is and opens the download page. That nobody could be reached is said only on that page.
+
 ### File browser
 Folders first, then files, with name, kind, size, date and the day it expires to sort by. By that day, what goes next is on top, folder or file, and for the rest of the day the order stays, for whoever goes through it, although every look at a file moves its date. The day is always "from", never "on", and what sets it stands at the foot of the list. In a small window, the column the list is sorted by is the last to go. Folders, gallery and latest are three ways to look at the same place. A number of files means the same everywhere: a folder of downloaded packages counts for all that are in it, links count nowhere, and a list that leaves files out says how many. A file that is being written says so, and offers to follow it. A name that has no room loses its middle, because its ending says what it is; the title of a conversation, or of a command's output, is a sentence and loses its end.
 
